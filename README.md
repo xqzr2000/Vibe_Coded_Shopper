@@ -161,4 +161,15 @@ mom> ...
 └── shop.py
 ```
 
+---
+
+## Status Update
+
+This repository will remain the original, beginner-friendly version. 
+
+If you're curious about how the project has evolved, check out the latest demo below:
+
+
+
+https://github.com/user-attachments/assets/403d02b2-12cd-426e-a047-d8bfab57e8dc
 
