@@ -170,6 +170,8 @@ This repository will remain the original, beginner-friendly version.
 If you're curious about how the project has evolved, check out the latest demo below:
 
 
-
 https://github.com/user-attachments/assets/403d02b2-12cd-426e-a047-d8bfab57e8dc
 
+### LOL, ChatGPT just (20261030) made a side panel, so I don't need to develop this anymore. 
+
+<img width="1920" height="1080" alt="ChatGPT_SidePanel" src="https://github.com/user-attachments/assets/725423a1-7000-41d5-80a5-ba78b1e864a8" />
