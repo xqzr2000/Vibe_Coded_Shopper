@@ -44,6 +44,10 @@ Current agents:
 - `agents/mom.py`: argues for not spending the money.
 - `agents/bestie.py`: hypes the item, compliments the taste, uses best-effort public web search for positive/review context, and uses eBay second-hand search context to look for lower-cost alternatives.
 
+## Browser core
+
+`shopper/browse/core.py` is the Playwright layer for agentic browsing. Keep it free of imports from the rest of `shopper/`, so it can move to another project as one folder; framework wrappers (Pydantic AI tools) go in their own module on top. Keep its rules in code, not prompts: every main-frame navigation passes the URL guard (public http(s) only), password fields are never listed or filled, only search fields are submitted, and each `Browser` starts with a fresh context and no saved cookies.
+
 ## Development
 
 ```bash
