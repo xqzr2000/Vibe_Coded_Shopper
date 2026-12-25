@@ -21,4 +21,5 @@ AGENT = ShopperAgent(
     slug="mom",
     display_name="mom",
     system_prompt=MOM_PROMPT,
+    working_text="pondering",
 )

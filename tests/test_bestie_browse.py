@@ -130,7 +130,8 @@ def test_browse_item_runs_the_loop_with_the_clients_model_and_cap(monkeypatch, t
 
     seen = {}
 
-    async def fake_run(task, *, model, recorder, step_cap, model_settings):
+    async def fake_run(task, *, model, recorder, step_cap, model_settings, progress):
+        progress("step 1/8: thinking")
         seen.update(task=task, model=model.model_name, cap=step_cap, settings=model_settings,
                     secrets=recorder.secrets, price=recorder.pricing.input_per_million)
         recorder.finish(messages_json=None, stop_reason="answered")

@@ -44,6 +44,8 @@ class ShopperAgent:
     system_prompt: str
     needs_web_search: bool = False
     needs_marketplace_search: bool = False
+    # Shown while this agent works on a turn, e.g. "mom> … pondering".
+    working_text: str = "thinking"
     # Lines for the chat to show after this agent's turn (e.g. a browse-run summary).
     # The group chat empties it after each turn.
     notes: list[str] = field(default_factory=list, compare=False, repr=False)

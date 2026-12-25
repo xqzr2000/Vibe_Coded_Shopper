@@ -11,6 +11,7 @@ from shopper.group_chat import GroupChat, QuotaNotice
 from shopper.item_context import ItemContextError, build_item_context
 from shopper.marketplaces import search_ebay
 from shopper.llm import LLMClient, LLMError
+from shopper.progress import set_reporter
 from shopper.registry import AgentRegistryError, discover_agents
 from shopper.web_search import search_public_web
 
@@ -39,6 +40,15 @@ def run_chat(
         web_searcher=web_searcher,
     )
     opener = chat.pick_opener()
+    # While agents work, show what they're doing ("bestie> … step 2/8: opening ...").
+    set_reporter(lambda speaker, text: output_fn(f"{speaker}> … {text}"))
+    try:
+        _chat_loop(chat, opener, input_fn, output_fn)
+    finally:
+        set_reporter(None)
+
+
+def _chat_loop(chat: GroupChat, opener: ShopperAgent, input_fn: InputFn, output_fn: OutputFn) -> None:
 
     output_fn(f"{opener.display_name}> what's popping?")
     output_fn("shop> Type an item or paste a public product URL. Type 'quit' to leave.")

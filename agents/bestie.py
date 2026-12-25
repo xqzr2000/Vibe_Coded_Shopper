@@ -13,6 +13,7 @@ from shopper.agent import (
 )
 from shopper.item_context import ItemContext
 from shopper.marketplaces import format_marketplace_context
+from shopper.progress import report
 from shopper.llm import LLMClient, PRICE_SOURCE, QuotaExceededError
 from shopper.web_search import WebSearchHit, WebSearchResult, format_web_search_context
 
@@ -165,6 +166,7 @@ Recent chat:
                     recorder=recorder,
                     step_cap=steps,
                     model_settings=client.pydantic_settings(),
+                    progress=lambda text: report(self.display_name, text),
                 )
             )
         except QuotaError as exc:
@@ -191,7 +193,10 @@ Recent chat:
 
         browse = None
         if browsing_enabled():
+            report(self.display_name, f"browsing for {search_query}")
             browse = self.browse_item(client=client, item=item, search_query=search_query)
+            if browse is None or not (browse.answered and browse.sources):
+                report(self.display_name, "browsing didn't get there, so I'm using a quick search")
 
         if browse is not None and browse.answered and browse.sources:
             # Links still come from pages the browser opened, never from the model's text.
@@ -217,6 +222,7 @@ Recent chat:
             )
         )
 
+        report(self.display_name, "writing my reply")
         model_reply = self.respond(
             client=client,
             item=item,

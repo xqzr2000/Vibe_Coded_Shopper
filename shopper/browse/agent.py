@@ -21,6 +21,7 @@ tokens and seconds per model call, cost, the answer, and why the run stopped
 from __future__ import annotations
 
 import dataclasses
+from urllib.parse import urlparse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -72,6 +73,15 @@ class BrowseDeps:
     browser: Any  # Browser, or a test double with the same async methods
     recorder: RunRecorder
     pages: dict[str, str] = field(default_factory=dict)  # url -> title of pages seen
+    step_cap: int = DEFAULT_STEP_CAP
+    progress: Callable[[str], None] | None = None  # one short line per step, for the chat
+
+    def say(self, text: str) -> None:
+        if self.progress is not None:
+            try:
+                self.progress(text)
+            except Exception:  # progress must never break a run
+                pass
 
 
 @dataclass
@@ -97,6 +107,7 @@ class QuotaError(RuntimeError):
 async def _act(ctx: RunContext[BrowseDeps], name: str, arguments: dict[str, Any], action) -> str:
     deps = ctx.deps
     call_id = ctx.tool_call_id or f"{name}-{ctx.run_step}"
+    deps.say(f"step {ctx.run_step}/{deps.step_cap}: {describe_action(name, arguments)}")
     deps.recorder.tool_start(step=ctx.run_step, call_id=call_id, name=name, arguments=arguments)
     try:
         snapshot: PageSnapshot = await action(deps.browser)
@@ -156,6 +167,22 @@ async def type_text(ctx: RunContext[BrowseDeps], ref: int, text: str, submit: bo
                       lambda b: b.fill(ref, text, submit=submit))
 
 
+def describe_action(name: str, arguments: dict[str, Any]) -> str:
+    """A few words for the chat about what a tool call is doing."""
+    if name == "web_search":
+        return f'searching "{arguments.get("query", "")}"'
+    if name == "open_page":
+        host = urlparse(str(arguments.get("url", ""))).netloc or arguments.get("url", "")
+        return f"opening {host}"
+    if name == "click":
+        return f"clicking [{arguments.get('ref')}]"
+    if name == "type_text":
+        return f"typing into [{arguments.get('ref')}]"
+    if name == "read_page":
+        return "rereading the page"
+    return name
+
+
 def browse_toolset() -> FunctionToolset[BrowseDeps]:
     return FunctionToolset([web_search, open_page, read_page, click, type_text])
 
@@ -197,13 +224,22 @@ def shrink_old_snapshots(messages: list[ModelMessage]) -> list[ModelMessage]:
 # ------------------------------------------------------------------ loop
 
 
+def before_model_call(ctx: RunContext[BrowseDeps], messages: list[ModelMessage]) -> list[ModelMessage]:
+    """Runs before each model call: say a step is thinking, then shrink old snapshots."""
+    step = ctx.run_step  # already counts the call about to be made
+    if step <= ctx.deps.step_cap:
+        ctx.deps.say(f"step {step}/{ctx.deps.step_cap}: thinking" if step == 1
+                     else f"step {step}/{ctx.deps.step_cap}: deciding what to do next")
+    return shrink_old_snapshots(messages)
+
+
 def build_agent(*, instructions: str = BROWSE_INSTRUCTIONS) -> Agent[BrowseDeps, BrowseAnswer]:
     return Agent(
         deps_type=BrowseDeps,
         output_type=BrowseAnswer,
         instructions=instructions,
         toolsets=[browse_toolset()],
-        capabilities=[ProcessHistory(shrink_old_snapshots)],
+        capabilities=[ProcessHistory(before_model_call)],
         retries=2,
     )
 
@@ -217,6 +253,7 @@ async def run_browse(
     browser_factory: Callable[[], Any] = Browser,
     model_settings: dict[str, Any] | None = None,
     instructions: str = BROWSE_INSTRUCTIONS,
+    progress: Callable[[str], None] | None = None,
 ) -> BrowseResult:
     """Run one capped browsing loop and write its run log. Never raises, except ``QuotaError``."""
     agent = build_agent(instructions=instructions)
@@ -229,7 +266,8 @@ async def run_browse(
     with capture_run_messages() as captured:
         try:
             async with browser_factory() as browser:
-                deps = BrowseDeps(browser=browser, recorder=recorder)
+                deps = BrowseDeps(browser=browser, recorder=recorder, step_cap=step_cap,
+                                  progress=progress)
                 result = await agent.run(
                     task,
                     model=model,
