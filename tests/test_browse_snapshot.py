@@ -153,3 +153,34 @@ def test_search_says_plainly_when_no_engine_has_results():
     assert "No search engine returned results" in str(err.value)
     assert [x["engine"] for x in browser.last_search] == ["one.example", "two.example"]
     assert browser.last_search[1]["result"] == "no results"
+
+
+def test_blank_pages_are_noticed():
+    assert snap(title="Kaggle", text="").is_blank
+    assert not snap(title="Kaggle", text="Overview of the competition").is_blank
+    assert not snap(title="Kaggle", text="", links=["https://a.example/1"] * 3).is_blank
+
+
+def test_a_blank_page_is_given_time_to_fill_in(monkeypatch):
+    import asyncio
+
+    import shopper.browse.core as core
+    from shopper.browse.core import Browser
+
+    monkeypatch.setattr(core, "SETTLE_POLL_SECONDS", 0.01)
+    shots = [snap(text=""), snap(text=""), snap(text="Evaluation: accuracy")]
+    browser = Browser(settle_seconds=1.0)
+
+    async def fake_snapshot():
+        return shots.pop(0) if len(shots) > 1 else shots[0]
+
+    browser._snapshot = fake_snapshot
+    assert asyncio.run(browser._settled_snapshot()).text == "Evaluation: accuracy"
+
+    browser = Browser(settle_seconds=0.05)
+
+    async def always_blank():
+        return snap(text="")
+
+    browser._snapshot = always_blank
+    assert asyncio.run(browser._settled_snapshot()).is_blank  # gives up after settle_seconds

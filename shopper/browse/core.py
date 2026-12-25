@@ -38,6 +38,8 @@ SEARCH_URLS = (
     "https://lite.duckduckgo.com/lite/?q={query}",
     "https://www.bing.com/search?q={query}",
 )
+DEFAULT_SETTLE_SECONDS = 8.0
+SETTLE_POLL_SECONDS = 0.4
 MIN_RESULT_LINKS = 3
 
 # Signs that a page is a block, a bot check or a dead end, not content.
@@ -119,6 +121,11 @@ class PageSnapshot:
     text: str = ""
     total_text_chars: int = 0
     status: int | None = None  # HTTP status of the last navigation, when known
+
+    @property
+    def is_blank(self) -> bool:
+        """Nothing to read yet: no text and almost no elements (a page still building itself)."""
+        return not self.text.strip() and self.total_elements <= 2
 
     @property
     def blocked_reason(self) -> str:
@@ -351,8 +358,12 @@ class Browser:
         search_url: str | None = None,
         search_urls: tuple[str, ...] = SEARCH_URLS,
         executable_path: str | None = None,
+        settle_seconds: float = DEFAULT_SETTLE_SECONDS,
     ) -> None:
         self.headless = headless
+        # Pages that build themselves with JavaScript (Kaggle) are blank right after load:
+        # wait up to this long for text to appear before handing the snapshot back.
+        self.settle_seconds = settle_seconds
         self.max_elements = max_elements
         self.max_text_chars = max_text_chars
         self.timeout_ms = timeout_ms
@@ -468,7 +479,7 @@ class Browser:
             self._status = response.status if response is not None else None
 
         await self._navigate(go)
-        return await self._snapshot()
+        return await self._settled_snapshot()
 
     async def snapshot(self) -> PageSnapshot:
         """Number the page's visible elements and return the trimmed view."""
@@ -486,6 +497,16 @@ class Browser:
         )
         return self._last
 
+    async def _settled_snapshot(self) -> PageSnapshot:
+        """Snapshot, and if the page is still blank, poll until text appears or time runs out."""
+        snap = await self._snapshot()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settle_seconds
+        while snap.is_blank and loop.time() < deadline:
+            await asyncio.sleep(SETTLE_POLL_SECONDS)
+            snap = await self._snapshot()
+        return snap
+
     async def click(self, ref: int) -> PageSnapshot:
         """Click an element by its number from the latest snapshot."""
         async with self._lock:
@@ -498,7 +519,7 @@ class Browser:
             locator = self.page.locator(f"[{REF_ATTR}='{ref}']")
             self._status = None
             await self._navigate(lambda: locator.click())
-            return await self._snapshot()
+            return await self._settled_snapshot()
 
     async def fill(self, ref: int, text: str, *, submit: bool = False) -> PageSnapshot:
         """Type into a field; ``submit`` presses Enter, for search fields only."""
@@ -519,6 +540,7 @@ class Browser:
         if submit:
             self._status = None
             await self._navigate(lambda: locator.press("Enter"))
+            return await self._settled_snapshot()
         return await self._snapshot()
 
     # -- helpers

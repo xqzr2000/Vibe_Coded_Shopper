@@ -21,14 +21,16 @@ TASK = bench.BenchTask(
 EVAL_URL = "https://www.kaggle.com/competitions/demo/overview/evaluation"
 
 
-def result(summary, urls=(EVAL_URL,), stop="answered"):
+def result(summary, urls=(EVAL_URL,), stop="answered", opened=None):
     return BrowseResult(stop_reason=stop, summary=summary,
-                        sources=[Source(title="t", url=u) for u in urls])
+                        sources=[Source(title="t", url=u) for u in urls],
+                        opened=list(urls) if opened is None else list(opened))
 
 
 def test_task_ids_are_unique_and_every_task_has_answers():
     ids = [t.id for t in bench.TASKS]
-    assert len(ids) == len(set(ids)) == 5
+    assert len(ids) == len(set(ids)) == 7
+    assert sum(1 for t in bench.TASKS if t.must_open) == 3
     assert all(t.expect and all(group for group in t.expect) for t in bench.TASKS)
     assert all(t.start_url.startswith("https://") for t in bench.TASKS)
 
@@ -118,3 +120,16 @@ def test_list_needs_no_key(capsys):
 def test_unknown_task_ids_are_refused(capsys):
     assert bench.main(["--task", "nope"]) == 2
     assert "Unknown task: nope" in capsys.readouterr().out
+
+
+def test_multi_tab_tasks_fail_if_the_data_tab_was_never_reached():
+    task = next(t for t in bench.TASKS if t.id == "kaggle-titanic-data-size")
+    overview = "https://www.kaggle.com/competitions/titanic"
+    stayed = bench.grade(task, result("The files total 93.08 kB.", urls=(overview,)))
+    assert not stayed["passed"]
+    assert stayed["reasons"] == ["never reached /competitions/titanic/data"]
+    went = bench.grade(task, result("The files total 93.08 kB.", urls=(overview + "/data",),
+                                    opened=(overview, overview + "/data")))
+    assert went["passed"] and went["reached"] == [overview + "/data"]
+    short_link = bench.grade(task, result("93.08 kB", urls=("https://www.kaggle.com/c/titanic/data",)))
+    assert short_link["passed"]

@@ -191,3 +191,13 @@ def test_loop_drives_the_real_browser(site, tmp_path):
     assert [s.url for s in result.sources] == [f"{site}/reviews.html"]
     data = json.loads(rec.path.read_text())
     assert [e["name"] for e in data["events"] if e["type"] == "tool_start"] == ["open_page", "click"]
+
+
+def test_open_waits_for_a_page_that_builds_itself(site):
+    async def go():
+        async with Browser(url_guard=_local_only(site)) as b:
+            return await b.open(f"{site}/late.html")
+
+    snap = run(go())
+    assert "Evaluation: submissions are scored on accuracy." in snap.text
+    assert any(e.name == "Data" for e in snap.elements)

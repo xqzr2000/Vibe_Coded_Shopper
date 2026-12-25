@@ -10,8 +10,9 @@ block that holds the grade, so ``python -m shopper.browse.traj`` and
     python -m shopper.browse.bench --list
 
 A task passes when the run ends with an answer, the answer contains every
-expected phrase (any one of each group's alternatives, case-insensitive), and
-at least one source it cites is a page the browser opened on the task's site.
+expected phrase (any one of each group's alternatives, case-insensitive), at
+least one source it cites is a page the browser opened on the task's site, and,
+for multi-tab tasks, the browser reached the page the answer is on.
 """
 
 from __future__ import annotations
@@ -39,23 +40,16 @@ class BenchTask:
     question: str
     expect: tuple[tuple[str, ...], ...]  # every group must match; any alternative in a group counts
     site: str  # a cited, opened page must be on this host (or a subdomain)
+    must_open: tuple[str, ...] = ()  # if set, the browser must have shown a page whose path has one of these
 
+
+TITANIC_DATA = ("/competitions/titanic/data", "/c/titanic/data")
 
 TASKS: tuple[BenchTask, ...] = (
     BenchTask(
         id="kaggle-titanic-metric",
         start_url="https://www.kaggle.com/competitions/titanic/overview/evaluation",
         question="What evaluation metric does this Kaggle competition use to score submissions?",
-        expect=(("accuracy",),),
-        site="kaggle.com",
-    ),
-    BenchTask(
-        id="kaggle-titanic-navigate",
-        start_url="https://www.kaggle.com/competitions/titanic",
-        question=(
-            "Find this Kaggle competition's evaluation section. "
-            "What metric is used to score submissions?"
-        ),
         expect=(("accuracy",),),
         site="kaggle.com",
     ),
@@ -87,6 +81,39 @@ TASKS: tuple[BenchTask, ...] = (
         expect=(("100",),),
         site="scikit-learn.org",
     ),
+    # Multi-tab tasks: they start on the competition's overview page, and the answer is only on
+    # its Data tab, so the agent has to get there (checked with must_open).
+    BenchTask(
+        id="kaggle-titanic-data-size",
+        start_url="https://www.kaggle.com/competitions/titanic",
+        question="How large are this Kaggle competition's data files in total?",
+        expect=(("93.08",),),
+        site="kaggle.com",
+        must_open=TITANIC_DATA,
+    ),
+    BenchTask(
+        id="kaggle-titanic-embarked",
+        start_url="https://www.kaggle.com/competitions/titanic",
+        question=(
+            "In this Kaggle competition's data dictionary, what do the codes C, Q and S "
+            "in the embarked column stand for?"
+        ),
+        expect=(("cherbourg",), ("queenstown",), ("southampton",)),
+        site="kaggle.com",
+        must_open=TITANIC_DATA,
+    ),
+    BenchTask(
+        id="kaggle-titanic-brief",
+        start_url="https://www.kaggle.com/competitions/titanic",
+        question=(
+            "Write a short brief of this Kaggle competition for a data scientist: the evaluation "
+            "metric, the names of the data files, and what the example submission file assumes."
+        ),
+        expect=(("accuracy",), ("train.csv",), ("test.csv",), ("gender_submission.csv",),
+                ("female",)),
+        site="kaggle.com",
+        must_open=TITANIC_DATA,
+    ),
 )
 
 
@@ -112,6 +139,9 @@ def grade(task: BenchTask, result: BrowseResult) -> dict[str, Any]:
         reasons.append("answer missing: " + ", ".join(missing))
     if not cited_on_site:
         reasons.append(f"no cited page on {task.site} that the browser opened")
+    reached = [u for u in result.opened if any(p in urlparse(u).path for p in task.must_open)]
+    if task.must_open and not reached:
+        reasons.append(f"never reached {task.must_open[0]}")
     return {
         "task": task.id,
         "start_url": task.start_url,
@@ -119,6 +149,9 @@ def grade(task: BenchTask, result: BrowseResult) -> dict[str, Any]:
         "reasons": reasons,
         "expected": [list(g) for g in task.expect],
         "cited_on_site": cited_on_site,
+        "must_open": list(task.must_open),
+        "reached": reached,
+        "opened": list(result.opened),
     }
 
 

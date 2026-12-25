@@ -280,3 +280,10 @@ def test_browse_instructions_are_not_about_shopping():
 
     for word in ("price", "spec", "review", "shopping", "item"):
         assert word not in BROWSE_INSTRUCTIONS.lower()
+
+
+def test_the_result_lists_every_page_the_model_was_shown(tmp_path):
+    model, _ = scripted(("web_search", {"query": "acme"}), ("click", {"ref": 1}), "answer")
+    result = asyncio.run(run_browse("t", model=model, recorder=recorder(tmp_path),
+                                    browser_factory=FakeBrowser, start_urls=("https://user.example/item",)))
+    assert result.opened == ["https://user.example/item", RESULTS_URL, PRODUCT_URL]
