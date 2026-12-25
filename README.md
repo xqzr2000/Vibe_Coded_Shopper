@@ -47,7 +47,7 @@ To run locally instead, copy `.env.example` to `.env`, put your key in `FREEINFE
 | `SHOPPER_MODEL_<SLUG>` | | Per-agent override, e.g. `SHOPPER_MODEL_MOM` |
 | `SHOPPER_REASONING_EFFORT` | | Optional, e.g. `low`; GLM always reasons, this sets how much |
 
-Each shopping message costs three model calls: Bestie extracts the item and replies, and Mom replies.
+Each shopping message costs three model calls (Bestie extracts the item and replies, and Mom replies), plus up to 8 more for Bestie's browsing.
 
 FreeInference has a daily quota it doesn't publish. When it runs out, the chat shows a `shop> Notice:` line and stops that turn; calls work again after 00:00 UTC. The Shopper never switches providers by itself. To use the backup, set `SHOPPER_PROVIDER=zai` and `ZAI_API_KEY`, then restart.
 
@@ -137,11 +137,29 @@ mom> ...
 --------
 ```
 
-## Agentic browsing (in progress)
+## Agentic browsing
 
-`shopper/browse/core.py` is a small Playwright wrapper for an agent loop: `search`, `open`, `snapshot`, `click` and `fill`. Instead of raw HTML, each step returns a trimmed snapshot: the page title and URL, up to 60 numbered links, buttons and fields, and about 3,000 characters of the page's main text. It refuses private and local addresses, never lists or fills password fields, and only submits search boxes. It imports nothing else from the Shopper, so it can move to another project as one folder.
+Bestie now browses before it answers. A small [Pydantic AI](https://ai.pydantic.dev/) loop on the same GLM model gets five tools (`web_search`, `open_page`, `read_page`, `click`, `type_text`) over a headless Chromium browser, at most 8 model calls per item. Each tool returns a trimmed snapshot instead of HTML: the page title and URL, up to 60 numbered links, buttons and fields, and about 3,000 characters of the page's main text. Only the newest snapshot stays in full; older ones shrink to a one-line note before each model call.
 
-It isn't wired into the agents yet. The Codespace installs Chromium for it; locally, run `python -m playwright install chromium` once. Without Chromium the browser tests are skipped.
+The links Bestie shows under "Pages I read" come from pages the browser actually opened, never from the model's text. If browsing can't start, hits its step cap or fails, Bestie falls back to the fixed DuckDuckGo search, as before.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SHOPPER_BROWSE` | `1` | `0` turns browsing off and uses the fixed search |
+| `SHOPPER_BROWSE_STEPS` | `8` | Most model calls per browsing run |
+| `SHOPPER_RUNS_DIR` | `runs` | Where run logs are written |
+
+The browser core (`shopper/browse/core.py`) refuses private and local addresses, never lists or fills password fields, only submits search boxes, and starts every run with a fresh browser and no saved cookies. It imports nothing else from the Shopper, so it can move to another project as one folder. The Codespace installs Chromium; locally, run `python -m playwright install chromium` once.
+
+### Run logs
+
+Every browsing run writes one JSON trajectory to `runs/<date>/<run-id>.json`, in BaseAgent's log shape with Pydantic AI's message history inside: each tool call and the exact snapshot it returned, tokens and seconds per model call, the estimated cost, the answer, and why the run stopped (`answered`, `step_cap`, `quota` or `error`). After each run the chat prints a `shop> browse run ...` line with the totals and the file's path.
+
+Run logs are meant to be committed and pushed for review. The writer never records environment variables or HTTP headers, replaces the API key and anything key-like with `[redacted]`, and CI fails if a committed run file still holds key-like text. You can run the same check yourself:
+
+```bash
+python -m shopper.browse.runlog check runs
+```
 
 ## Repository layout
 
@@ -156,7 +174,7 @@ It isn't wired into the agents yet. The Codespace installs Chromium for it; loca
 │   └── mom.py
 ├── shopper/
 │   ├── agent.py
-│   ├── browse/          # browser core for agentic browsing (Playwright)
+│   ├── browse/          # browser core, Pydantic AI loop, run logs
 │   ├── cli.py
 │   ├── group_chat.py
 │   ├── item_context.py

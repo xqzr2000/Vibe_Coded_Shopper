@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from shopper.item_context import ItemContext
 from shopper.marketplaces import MarketplaceSearchResult, format_marketplace_context
@@ -44,6 +44,9 @@ class ShopperAgent:
     system_prompt: str
     needs_web_search: bool = False
     needs_marketplace_search: bool = False
+    # Lines for the chat to show after this agent's turn (e.g. a browse-run summary).
+    # The group chat empties it after each turn.
+    notes: list[str] = field(default_factory=list, compare=False, repr=False)
 
     @property
     def model_override(self) -> str | None:

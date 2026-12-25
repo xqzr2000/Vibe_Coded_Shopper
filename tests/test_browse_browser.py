@@ -140,3 +140,33 @@ def test_search_uses_the_configured_search_url(site):
 
     snap = run(go())
     assert "You searched for noise cancelling" in snap.text
+
+
+def test_loop_drives_the_real_browser(site, tmp_path):
+    """The Pydantic AI loop on real Chromium, with a scripted model: search, click, answer."""
+    import json
+
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from shopper.browse.agent import run_browse
+    from shopper.browse.runlog import RunRecorder
+
+    def model(messages, info):
+        calls = sum(1 for m in messages if getattr(m, "kind", "") == "response")
+        if calls == 0:
+            return ModelResponse(parts=[ToolCallPart("open_page", {"url": f"{site}/product.html"})])
+        if calls == 1:
+            text = messages[-1].parts[0].content
+            ref = next(line.split("]")[0].strip("[") for line in text.splitlines() if "Read 120 reviews" in line)
+            return ModelResponse(parts=[ToolCallPart("click", {"ref": int(ref)})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {
+            "summary": "Reviewers find it quiet on flights.", "sources": [f"{site}/reviews.html"]})])
+
+    rec = RunRecorder(task="Research Acme X1", runs_dir=tmp_path)
+    result = run(run_browse("Research Acme X1", model=FunctionModel(model), recorder=rec,
+                            browser_factory=lambda: Browser(url_guard=_local_only(site))))
+    assert result.answered, result.error
+    assert [s.url for s in result.sources] == [f"{site}/reviews.html"]
+    data = json.loads(rec.path.read_text())
+    assert [e["name"] for e in data["events"] if e["type"] == "tool_start"] == ["open_page", "click"]

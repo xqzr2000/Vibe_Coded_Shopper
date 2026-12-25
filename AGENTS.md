@@ -10,7 +10,7 @@ Build a small, inspectable multi-agent shopper group chat. Every personality is 
 - A randomly selected installed agent opens with exactly `what's popping?`.
 - Accept either a plain-language item or a public `http(s)` URL.
 - Every discovered agent gets a turn on each valid user shopping message.
-- Model calls go through `shopper/llm.py`, an OpenAI-compatible client. `SHOPPER_PROVIDER` picks `freeinference` (default, key in `FREEINFERENCE_API_KEY`) or `zai` (backup, key in `ZAI_API_KEY`). Do not add other providers; never commit API keys.
+- Model calls go through `shopper/llm.py`'s `LLMClient`, an OpenAI-compatible client (`complete` for single calls, `pydantic_model` for the browsing loop). `SHOPPER_PROVIDER` picks `freeinference` (default, key in `FREEINFERENCE_API_KEY`) or `zai` (backup, key in `ZAI_API_KEY`). Do not add other providers; never commit API keys.
 - Default to `glm-5.3-flash` on both providers unless overridden by `SHOPPER_MODEL`.
 - An agent can optionally use `SHOPPER_MODEL_<SLUG>`, e.g. `SHOPPER_MODEL_MOM`.
 - On HTTP 429 (quota or rate limit spent), stop the turn and show one `shop> Notice:` line. Do not switch providers automatically; the user decides.
@@ -44,9 +44,13 @@ Current agents:
 - `agents/mom.py`: argues for not spending the money.
 - `agents/bestie.py`: hypes the item, compliments the taste, uses best-effort public web search for positive/review context, and uses eBay second-hand search context to look for lower-cost alternatives.
 
-## Browser core
+## Browsing
 
-`shopper/browse/core.py` is the Playwright layer for agentic browsing. Keep it free of imports from the rest of `shopper/`, so it can move to another project as one folder; framework wrappers (Pydantic AI tools) go in their own module on top. Keep its rules in code, not prompts: every main-frame navigation passes the URL guard (public http(s) only), password fields are never listed or filled, only search fields are submitted, and each `Browser` starts with a fresh context and no saved cookies.
+`shopper/browse/` holds the agentic-browsing code: `core.py` (Playwright), `agent.py` (Pydantic AI tools and the step-capped loop) and `runlog.py` (run logs). Keep all three free of imports from the rest of `shopper/`, so the folder can move to BaseAgent; Shopper-specific glue lives in `agents/bestie.py` and `shopper/llm.py`.
+
+- Links shown to the user come from pages the browser opened, never from model text. Browsing must fall back to the fixed search on any failure, so one site can't break the chat.
+- Every browsing run writes a run log. Never add environment variables, HTTP headers or API keys to it; keep `python -m shopper.browse.runlog check runs` passing.
+- Keep the browser's rules in code, not prompts: every main-frame navigation passes the URL guard (public http(s) only), password fields are never listed or filled, only search fields are submitted, and each `Browser` starts with a fresh context and no saved cookies.
 
 ## Development
 

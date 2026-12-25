@@ -60,10 +60,13 @@ class GroupChat:
                     web_searcher=self.web_searcher,
                 )
             except QuotaExceededError as exc:
+                agent.notes.clear()
                 # Every later agent would hit the same limit, so stop the turn
                 # and let the user decide whether to switch providers.
                 raise QuotaNotice(str(exc)) from exc
             except LLMError as exc:
+                turns.extend(AgentTurn("shop", note) for note in agent.notes)
+                agent.notes.clear()
                 turns.append(
                     AgentTurn(
                         speaker=agent.display_name,
@@ -75,5 +78,7 @@ class GroupChat:
 
             self.history.append(ChatMessage(agent.display_name, answer))
             turns.append(AgentTurn(agent.display_name, answer))
+            turns.extend(AgentTurn("shop", note) for note in agent.notes)
+            agent.notes.clear()
 
         return turns

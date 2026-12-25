@@ -132,3 +132,15 @@ def test_empty_content_is_an_error(monkeypatch):
     )
     with pytest.raises(LLMError, match="empty"):
         LLMClient.from_env().complete(system_prompt="s", user_prompt="u")
+
+
+def test_pydantic_model_uses_the_same_provider_and_model(monkeypatch):
+    monkeypatch.setenv("SHOPPER_PROVIDER", "zai")
+    monkeypatch.setenv("ZAI_API_KEY", "zai-test")
+    client = LLMClient.from_env()
+    model = client.pydantic_model()
+    assert model.model_name == "glm-5.3-flash"
+    assert str(model.client.base_url).rstrip("/") == "https://api.z.ai/api/paas/v4"
+    assert client.pydantic_model("glm-other").model_name == "glm-other"
+    assert client.pydantic_settings() is None
+    assert client.prices() == (0.15, 0.50)
