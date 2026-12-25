@@ -53,6 +53,7 @@ and the page's main text. Only the newest snapshot is kept; older ones become a 
 If the task gives you a starting page, it is already open and shown in the task: read it first.
 If the answer isn't on that page, follow its tabs or links (click a tab by its number) to the
 page that has it.
+Don't search the web to confirm what a page you were given already says.
 
 Every tool takes an optional note: before you leave a page, put the facts you need from it
 in the note of your next call. Older pages shrink to one line, but your notes stay in view.
@@ -419,6 +420,16 @@ async def run_browse(
             messages_json = ModelMessagesTypeAdapter.dump_json(list(captured))
 
     pages = deps.pages if deps else {}
+    sources_from_opened = False
+    if answer is not None and data is not None and not answer.sources and start_urls:
+        # A structured answer that forgot its sources: use the pages the browser actually
+        # opened on the starting site (never search pages), and say so in the run log.
+        host = urlparse(start_urls[0]).netloc
+        opened_here = [u for u in pages if urlparse(u).netloc == host]
+        if opened_here:
+            answer = answer.model_copy(update={"sources": opened_here})
+            data = {**data, "sources": opened_here}
+            sources_from_opened = True
     by_norm = {_norm(url): url for url in pages}
     sources: list[Source] = []
     for claimed in (answer.sources if answer else []):
@@ -432,6 +443,7 @@ async def run_browse(
         answer=(
             {"summary": answer.summary, "sources": answer.sources,
              "kept_sources": [s.url for s in sources], "data": data,
+             "sources_from_opened": sources_from_opened,
              "notes": list(deps.notes) if deps else []}
             if answer else None
         ),

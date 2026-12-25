@@ -75,3 +75,28 @@ def test_missing_fields_and_markdown():
 def test_the_command_refuses_pages_that_are_not_kaggle(capsys):
     assert kaggle.main(["https://example.com/competitions/x"]) == 2
     assert "kaggle.com competition page" in capsys.readouterr().out
+
+
+def test_a_brief_without_sources_gets_the_pages_the_browser_opened(tmp_path):
+    def model(messages, info):
+        if len([m for m in messages if getattr(m, "kind", "") == "response"]) == 0:
+            return ModelResponse(parts=[ToolCallPart("click", {"ref": 1})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {
+            "competition": "Demo", "task": "Predict y", "metric": "accuracy",
+            "data_files": ["train.csv"], "submission_format": "id,y", "sources": []})])
+
+    rec = RunRecorder(task="brief", runs_dir=tmp_path)
+    result = asyncio.run(run_browse("brief", model=FunctionModel(model), recorder=rec,
+                                    browser_factory=TabBrowser, start_urls=(OVERVIEW,),
+                                    output_type=kaggle.CompetitionBrief, step_cap=4))
+    assert [s.url for s in result.sources] == [OVERVIEW, DATA]
+    assert result.data["sources"] == [OVERVIEW, DATA]
+    import json
+    answer = [e for e in json.loads(rec.path.read_text())["events"] if e["type"] == "run_end"][0]["answer"]
+    assert answer["sources_from_opened"] is True
+
+
+def test_instructions_say_not_to_search_to_confirm_a_given_page():
+    from shopper.browse.agent import BROWSE_INSTRUCTIONS
+
+    assert "Don't search the web to confirm what a page you were given already says." in BROWSE_INSTRUCTIONS
