@@ -1,0 +1,81 @@
+# Runbook: a browsing test batch in the Codespace
+
+This is the loop for studying Bestie's browsing: run a few items, look at the report, push the run logs for review.
+
+## 1. Set the Z.ai key (once)
+
+FreeInference stays the default provider. Until its approval comes through, use the Z.ai backup.
+
+1. In the repo on GitHub, go to **Settings** → **Secrets and variables** → **Codespaces** → **New repository secret**.
+2. Add `ZAI_API_KEY` with your Z.ai key.
+3. Add `SHOPPER_PROVIDER` with the value `zai`.
+
+Z.ai bills per token, so check that your account has a balance. At Z.ai's list price for glm-5.3-flash ($0.15 per million input tokens, $0.50 per million output tokens), a browsing run of 8 steps should cost about one or two cents. Each run's real cost is in its summary line.
+
+## 2. Start the Codespace
+
+Create a new Codespace on `main`: **Code** → **Codespaces** → **Create codespace on main**. Setup installs the requirements and Chromium.
+
+If you reuse an older Codespace, run this first, and restart it if you added the secrets while it was open:
+
+```bash
+git pull
+pip install -r requirements-dev.txt
+python -m playwright install --with-deps chromium
+```
+
+Check the setup. Every test should pass, including the ones that drive Chromium:
+
+```bash
+pytest -q
+```
+
+## 3. Run a batch
+
+```bash
+python shop.py
+```
+
+It should print `shop> Using Z.ai with glm-5.3-flash.` Type three to five public products, one per message. A mix works best: a plain product name, a vaguer one, and one public product page URL.
+
+After Bestie answers, the chat prints a line like this:
+
+```text
+shop> browse run 20261227T180102Z-research-this-shopping-item-a1b2c3: 5 steps, 4 tool calls, 31,200 in / 2,100 out tokens, $0.0057, 48s, answered. Saved runs/2026-12-27/....json
+```
+
+The last word is why the run stopped:
+
+- `answered`: Bestie's links come from the pages it read ("Pages I read").
+- `step_cap`: it used all 8 model calls, and Bestie fell back to the fixed search ("Top 3 web results").
+- `quota`: Z.ai refused the call (HTTP 429), and the chat shows a notice.
+- `error`: something else broke. The run file says what, and Bestie fell back to the fixed search.
+
+Only use public products. The run logs are pushed to this public repo, and they hold the pages the browser read.
+
+## 4. Look at the report
+
+```bash
+python -m shopper.browse.traj runs/$(date -u +%F)
+```
+
+You get one row per run (steps, tool calls, tokens, the largest page snapshot, tool errors, sources kept, cost, time), plus any errors underneath. Give it two folders to compare two batches item by item.
+
+## 5. Push the runs for review
+
+```bash
+python -m shopper.browse.push_runs
+```
+
+This pushes today's run files (by UTC date) to a `runs/<date>` branch, for example `runs/2026-12-27`, and prints the branch name. It checks every file for key-like text first and pushes nothing if one fails. It doesn't touch your current branch or files, so you can keep chatting and push again; later pushes add to the same branch.
+
+Then tell Claude the branch name in the chat.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SHOPPER_BROWSE` | `1` | `0` turns browsing off |
+| `SHOPPER_BROWSE_STEPS` | `8` | Most model calls per run |
+| `SHOPPER_RUNS_DIR` | `runs` | Where run logs are written |
+| `SHOPPER_REASONING_EFFORT` | | For example `low`, to make GLM think less on each step |

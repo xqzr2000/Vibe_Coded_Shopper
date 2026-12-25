@@ -161,6 +161,8 @@ Run logs are meant to be committed and pushed for review. The writer never recor
 python -m shopper.browse.runlog check runs
 ```
 
+`python -m shopper.browse.traj runs/<date>` prints a table of a batch's runs, and `python -m shopper.browse.push_runs` pushes today's run files to a `runs/<date>` branch for review. The steps for a test batch in the Codespace are in [docs/browsing-runbook.md](docs/browsing-runbook.md).
+
 ## Repository layout
 
 ```text
@@ -168,6 +170,7 @@ python -m shopper.browse.runlog check runs
 ├── .devcontainer/devcontainer.json
 ├── .github/workflows/test.yml
 ├── docs/freeinference-runbook.md
+├── docs/browsing-runbook.md
 ├── agents/
 │   ├── __init__.py
 │   ├── bestie.py

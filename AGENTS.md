@@ -49,7 +49,8 @@ Current agents:
 `shopper/browse/` holds the agentic-browsing code: `core.py` (Playwright), `agent.py` (Pydantic AI tools and the step-capped loop) and `runlog.py` (run logs). Keep all three free of imports from the rest of `shopper/`, so the folder can move to BaseAgent; Shopper-specific glue lives in `agents/bestie.py` and `shopper/llm.py`.
 
 - Links shown to the user come from pages the browser opened, never from model text. Browsing must fall back to the fixed search on any failure, so one site can't break the chat.
-- Every browsing run writes a run log. Never add environment variables, HTTP headers or API keys to it; keep `python -m shopper.browse.runlog check runs` passing.
+- Every browsing run writes a run log under `runs/` (ignored on main). `python -m shopper.browse.traj` reports on them and `python -m shopper.browse.push_runs` pushes a day's logs to a `runs/<date>` branch for review.
+- Run logs: Never add environment variables, HTTP headers or API keys to it; keep `python -m shopper.browse.runlog check runs` passing.
 - Keep the browser's rules in code, not prompts: every main-frame navigation passes the URL guard (public http(s) only), password fields are never listed or filled, only search fields are submitted, and each `Browser` starts with a fresh context and no saved cookies.
 
 ## Development

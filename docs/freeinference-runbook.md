@@ -57,7 +57,7 @@ What you should see:
 
 GLM thinks before every answer, so each message takes longer than a plain chat model. If it feels slow, try `SHOPPER_REASONING_EFFORT=low` in `.env`.
 
-After your first few messages, open the FreeInference dashboard and look at how much quota they used. Each message costs three model calls. That tells you how many test runs a day you have, because FreeInference doesn't publish the number.
+After your first few messages, open the FreeInference dashboard and look at how much quota they used. Each message costs three model calls, plus up to 8 for Bestie's browsing. That tells you how many test runs a day you have, because FreeInference doesn't publish the number.
 
 ## 5. If something goes wrong
 
@@ -93,3 +93,4 @@ This uses Z.ai's general API address. If your key comes from Z.ai's GLM Coding P
 | `SHOPPER_MODEL_MOM`, `SHOPPER_MODEL_BESTIE` | | Per-agent overrides |
 | `SHOPPER_REASONING_EFFORT` | | e.g. `low`; only sent when set |
 | `SHOPPER_BASE_URL` | | Overrides the provider's address |
+| `SHOPPER_BROWSE`, `SHOPPER_BROWSE_STEPS`, `SHOPPER_RUNS_DIR` | `1`, `8`, `runs` | Browsing; see [browsing-runbook.md](browsing-runbook.md) |
