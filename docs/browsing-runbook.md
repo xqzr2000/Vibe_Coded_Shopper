@@ -58,15 +58,21 @@ Only use public products. The run logs are pushed to this public repo, and they 
 
 ## 3b. Run the fixed-page bench (no chat)
 
-The bench tests the browsing agent on its own, away from Mom and Bestie. Each of its seven tasks starts from a public page (Kaggle competition pages and one scikit-learn docs page) and asks one question with a known answer. Three start on the Titanic overview page and can only be answered from its Data tab, so they test clicking through tabs:
+The bench tests the browsing agent on its own, away from Mom and Bestie. Each of its nine tasks starts from a public page (Kaggle competition pages and one scikit-learn docs page) and asks one question with a known answer. Five start on a competition's overview page and can only be answered from its Data tab, so they test clicking through tabs. The last two must return a fixed-field competition brief with every field filled:
 
 ```bash
 python -m shopper.browse.bench --list   # see the tasks
-python -m shopper.browse.bench          # run all seven
+python -m shopper.browse.bench          # run all nine
 python -m shopper.browse.bench --task kaggle-titanic-metric
 ```
 
 It prints progress lines, then one line per task, `PASS` or `FAIL` with the reasons, and the totals. A task passes when the run ends with an answer, the answer has the expected words, and it cites a page the browser actually opened on the task's site, all within the step cap. For the multi-tab tasks, the browser must also have reached the Data tab. Bench runs write the same run logs, with the grade inside, so the report and the push below work the same way.
+
+To read any competition into a brief, outside the bench:
+
+```bash
+python -m shopper.browse.kaggle https://www.kaggle.com/competitions/titanic
+```
 
 ## 4. Look at the report
 

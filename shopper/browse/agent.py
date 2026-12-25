@@ -39,6 +39,9 @@ from shopper.browse.core import Browser, BrowserError, PageSnapshot
 from shopper.browse.runlog import RunRecorder
 
 DEFAULT_STEP_CAP = 8
+MAX_NOTE_CHARS = 600  # per note, so notes can't grow into a second copy of the page
+NOTE_DOC = ("facts from the current page to keep before you leave it (optional). "
+            "Older pages shrink to one line; notes stay in view.")
 BROWSE_TOOLS = ("web_search", "open_page", "read_page", "click", "type_text")
 
 BROWSE_INSTRUCTIONS = """You answer one task using public web pages and a small browser.
@@ -50,6 +53,9 @@ and the page's main text. Only the newest snapshot is kept; older ones become a 
 If the task gives you a starting page, it is already open and shown in the task: read it first.
 If the answer isn't on that page, follow its tabs or links (click a tab by its number) to the
 page that has it.
+
+Every tool takes an optional note: before you leave a page, put the facts you need from it
+in the note of your next call. Older pages shrink to one line, but your notes stay in view.
 
 Call one tool at a time. You have a small budget of steps: use the page you were given, or
 search once, open the one or two most useful pages, then answer. Only open links you saw on a
@@ -98,6 +104,7 @@ class BrowseDeps:
     step_cap: int = DEFAULT_STEP_CAP
     progress: Callable[[str], None] | None = None  # one short line per step, for the chat
     seen_links: set[str] = field(default_factory=set)  # links shown on pages, plus the user's URL
+    notes: list[str] = field(default_factory=list)  # facts the model chose to keep across pages
 
     def say(self, text: str) -> None:
         if self.progress is not None:
@@ -115,6 +122,8 @@ class BrowseResult:
     error: str = ""
     recorder: RunRecorder | None = None
     opened: list[str] = field(default_factory=list)  # every page URL the browser showed the model
+    data: dict[str, Any] | None = None  # the structured output, when the run asked for one
+    notes: list[str] = field(default_factory=list)
 
     @property
     def answered(self) -> bool:
@@ -128,10 +137,16 @@ class QuotaError(RuntimeError):
 # ---------------------------------------------------------------- tools
 
 
-async def _act(ctx: RunContext[BrowseDeps], name: str, arguments: dict[str, Any], action) -> str:
+async def _act(ctx: RunContext[BrowseDeps], name: str, arguments: dict[str, Any], action,
+               note: str = "") -> str:
     deps = ctx.deps
     call_id = ctx.tool_call_id or f"{name}-{ctx.run_step}"
-    deps.say(f"step {ctx.run_step}/{deps.step_cap}: {describe_action(name, arguments)}")
+    note = " ".join(note.split())
+    if note:
+        deps.notes.append(note[:MAX_NOTE_CHARS])
+        arguments = {**arguments, "note": note[:MAX_NOTE_CHARS]}
+    deps.say(f"step {ctx.run_step}/{deps.step_cap}: {describe_action(name, arguments)}"
+             + (" (noted)" if note else ""))
     deps.recorder.tool_start(step=ctx.run_step, call_id=call_id, name=name, arguments=arguments)
     try:
         snapshot: PageSnapshot = await action(deps.browser)
@@ -149,11 +164,12 @@ async def _act(ctx: RunContext[BrowseDeps], name: str, arguments: dict[str, Any]
     return content
 
 
-async def web_search(ctx: RunContext[BrowseDeps], query: str) -> str:
+async def web_search(ctx: RunContext[BrowseDeps], query: str, note: str = "") -> str:
     """Search the web and return the results page.
 
     Args:
         query: what to search for, e.g. "Sony WH-1000XM6 review".
+        note: facts from the current page to keep before you leave it (optional).
     """
     async def search(browser):
         try:
@@ -164,14 +180,15 @@ async def web_search(ctx: RunContext[BrowseDeps], query: str) -> str:
                 ctx.deps.recorder.event("search_engines", step=ctx.run_step, query=query,
                                         engines=list(tried))
 
-    return await _act(ctx, "web_search", {"query": query}, search)
+    return await _act(ctx, "web_search", {"query": query}, search, note)
 
 
-async def open_page(ctx: RunContext[BrowseDeps], url: str) -> str:
+async def open_page(ctx: RunContext[BrowseDeps], url: str, note: str = "") -> str:
     """Open a link you saw on a page, or the URL the user gave.
 
     Args:
         url: the full address, copied from a snapshot.
+        note: facts from the current page to keep before you leave it (optional).
     """
 
     async def guarded(browser):
@@ -182,33 +199,40 @@ async def open_page(ctx: RunContext[BrowseDeps], url: str) -> str:
             )
         return await browser.open(url)
 
-    return await _act(ctx, "open_page", {"url": url}, guarded)
+    return await _act(ctx, "open_page", {"url": url}, guarded, note)
 
 
-async def read_page(ctx: RunContext[BrowseDeps]) -> str:
-    """Show the newest page again, with fresh element numbers."""
-    return await _act(ctx, "read_page", {}, lambda b: b.snapshot())
+async def read_page(ctx: RunContext[BrowseDeps], note: str = "") -> str:
+    """Show the newest page again, with fresh element numbers.
+
+    Args:
+        note: facts from the current page to keep (optional).
+    """
+    return await _act(ctx, "read_page", {}, lambda b: b.snapshot(), note)
 
 
-async def click(ctx: RunContext[BrowseDeps], ref: int) -> str:
-    """Click a link or button by its number in the newest snapshot.
+async def click(ctx: RunContext[BrowseDeps], ref: int, note: str = "") -> str:
+    """Click a link, button or tab by its number in the newest snapshot.
 
     Args:
         ref: the element's number, e.g. 4 for "[4] link ...".
+        note: facts from the current page to keep before you leave it (optional).
     """
-    return await _act(ctx, "click", {"ref": ref}, lambda b: b.click(ref))
+    return await _act(ctx, "click", {"ref": ref}, lambda b: b.click(ref), note)
 
 
-async def type_text(ctx: RunContext[BrowseDeps], ref: int, text: str, submit: bool = False) -> str:
+async def type_text(ctx: RunContext[BrowseDeps], ref: int, text: str, submit: bool = False,
+                    note: str = "") -> str:
     """Type into a text field by its number; submit=True presses Enter (search boxes only).
 
     Args:
         ref: the field's number in the newest snapshot.
         text: what to type.
         submit: press Enter afterwards. Only allowed in a search box.
+        note: facts from the current page to keep before you leave it (optional).
     """
     return await _act(ctx, "type_text", {"ref": ref, "text": text, "submit": submit},
-                      lambda b: b.fill(ref, text, submit=submit))
+                      lambda b: b.fill(ref, text, submit=submit), note)
 
 
 def _norm(url: str) -> str:
@@ -287,6 +311,13 @@ def last_step_tools(ctx: RunContext[BrowseDeps], tool_defs: list[ToolDefinition]
     return [] if ctx.run_step >= ctx.deps.step_cap else tool_defs
 
 
+def notes_so_far(ctx: RunContext[BrowseDeps]) -> str:
+    """Show the model its own notes before every call, so facts survive leaving a page."""
+    if not ctx.deps.notes:
+        return ""
+    return "Your notes so far, from pages you've read:\n" + "\n".join(f"- {n}" for n in ctx.deps.notes)
+
+
 def last_step_note(ctx: RunContext[BrowseDeps]) -> str:
     return LAST_STEP_INSTRUCTIONS if ctx.run_step >= ctx.deps.step_cap else ""
 
@@ -312,11 +343,13 @@ async def open_start_page(deps: BrowseDeps, url: str) -> str:
     return "The starting page is already open:\n" + content
 
 
-def build_agent(*, instructions: str = BROWSE_INSTRUCTIONS) -> Agent[BrowseDeps, BrowseAnswer | str]:
+def build_agent(*, instructions: str = BROWSE_INSTRUCTIONS,
+                output_type: type[BaseModel] = BrowseAnswer) -> Agent[BrowseDeps, Any]:
     return Agent(
         deps_type=BrowseDeps,
-        output_type=[BrowseAnswer, str],  # plain text is accepted too, so a last-step answer can't be refused
-        instructions=[instructions, last_step_note],
+        # Plain text is accepted too, so a last-step answer can't be refused.
+        output_type=[output_type, str],
+        instructions=[instructions, notes_so_far, last_step_note],
         toolsets=[browse_toolset()],
         capabilities=[ProcessHistory(before_model_call), PrepareTools(last_step_tools)],
         retries=2,
@@ -334,11 +367,17 @@ async def run_browse(
     instructions: str = BROWSE_INSTRUCTIONS,
     progress: Callable[[str], None] | None = None,
     start_urls: tuple[str, ...] = (),
+    output_type: type[BaseModel] = BrowseAnswer,
 ) -> BrowseResult:
-    """Run one capped browsing loop and write its run log. Never raises, except ``QuotaError``."""
-    agent = build_agent(instructions=instructions)
+    """Run one capped browsing loop and write its run log. Never raises, except ``QuotaError``.
+
+    ``output_type`` may be any Pydantic model with an ``as_answer()`` method that returns a
+    ``BrowseAnswer``; its fields are kept as ``BrowseResult.data`` and in the run log.
+    """
+    agent = build_agent(instructions=instructions, output_type=output_type)
     deps: BrowseDeps | None = None
     answer: BrowseAnswer | None = None
+    data: dict[str, Any] | None = None
     stop_reason, error = "answered", ""
     messages_json: bytes | None = None
     quota_error: QuotaError | None = None
@@ -359,7 +398,12 @@ async def run_browse(
                     model_settings=model_settings,
                 )
                 output = result.output
-                answer = answer_from_text(output) if isinstance(output, str) else output
+                if isinstance(output, str):
+                    answer = answer_from_text(output)
+                elif isinstance(output, BrowseAnswer):
+                    answer = output
+                else:
+                    answer, data = output.as_answer(), output.model_dump()
                 messages_json = result.all_messages_json()
         except UsageLimitExceeded as exc:
             stop_reason, error = "step_cap", str(exc)
@@ -387,7 +431,8 @@ async def run_browse(
         error=error,
         answer=(
             {"summary": answer.summary, "sources": answer.sources,
-             "kept_sources": [s.url for s in sources]}
+             "kept_sources": [s.url for s in sources], "data": data,
+             "notes": list(deps.notes) if deps else []}
             if answer else None
         ),
     )
@@ -400,4 +445,6 @@ async def run_browse(
         error=error,
         recorder=recorder,
         opened=list(pages),
+        data=data,
+        notes=list(deps.notes) if deps else [],
     )
