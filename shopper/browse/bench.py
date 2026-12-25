@@ -12,7 +12,8 @@ block that holds the grade, so ``python -m shopper.browse.traj`` and
 A task passes when the run ends with an answer, the answer contains every
 expected phrase (any one of each group's alternatives, case-insensitive), at
 least one source it cites is a page the browser opened on the task's site, and,
-for multi-tab tasks, the browser reached the page the answer is on.
+for multi-tab tasks, the browser reached the page the answer is on. Brief
+tasks must also return a structured CompetitionBrief with its fields filled.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from shopper.browse.agent import DEFAULT_STEP_CAP, BrowseResult, QuotaError, run_browse
+from shopper.browse.agent import DEFAULT_STEP_CAP, BrowseAnswer, BrowseResult, QuotaError, run_browse
 from shopper.browse.runlog import Pricing, RunRecorder, scrub
 
 
@@ -41,9 +42,11 @@ class BenchTask:
     expect: tuple[tuple[str, ...], ...]  # every group must match; any alternative in a group counts
     site: str  # a cited, opened page must be on this host (or a subdomain)
     must_open: tuple[str, ...] = ()  # if set, the browser must have shown a page whose path has one of these
+    output: str = "answer"  # "answer" (free text) or "brief" (a fixed-field CompetitionBrief)
 
 
 TITANIC_DATA = ("/competitions/titanic/data", "/c/titanic/data")
+HOUSE_PRICES = "house-prices-advanced-regression-techniques"
 
 TASKS: tuple[BenchTask, ...] = (
     BenchTask(
@@ -114,11 +117,44 @@ TASKS: tuple[BenchTask, ...] = (
         site="kaggle.com",
         must_open=TITANIC_DATA,
     ),
+    # Fixed-field briefs (shopper.browse.kaggle): the same pages, but the answer must fill the
+    # CompetitionBrief fields, which is what Jack would hand to the data-science agents.
+    BenchTask(
+        id="kaggle-titanic-competition-brief",
+        start_url="https://www.kaggle.com/competitions/titanic",
+        question="",  # the brief's own task text is used
+        expect=(("accuracy",), ("train.csv",), ("test.csv",), ("gender_submission.csv",)),
+        site="kaggle.com",
+        must_open=TITANIC_DATA,
+        output="brief",
+    ),
+    BenchTask(
+        id="kaggle-house-prices-competition-brief",
+        start_url=f"https://www.kaggle.com/competitions/{HOUSE_PRICES}",
+        question="",
+        expect=(("rmse", "root mean squared error", "root-mean-squared-error",
+                 "root mean square error"), ("log",), ("train.csv",), ("sample_submission.csv",)),
+        site="kaggle.com",
+        must_open=(f"/competitions/{HOUSE_PRICES}/data", f"/c/{HOUSE_PRICES}/data"),
+        output="brief",
+    ),
 )
 
 
 def task_prompt(task: BenchTask) -> str:
+    if task.output == "brief":
+        from shopper.browse.kaggle import brief_prompt
+
+        return brief_prompt(task.start_url)
     return f"{task.question}\nStarting page: {task.start_url}"
+
+
+def output_type_for(task: BenchTask):
+    if task.output == "brief":
+        from shopper.browse.kaggle import CompetitionBrief
+
+        return CompetitionBrief
+    return BrowseAnswer
 
 
 def _host_matches(url: str, site: str) -> bool:
@@ -142,6 +178,16 @@ def grade(task: BenchTask, result: BrowseResult) -> dict[str, Any]:
     reached = [u for u in result.opened if any(p in urlparse(u).path for p in task.must_open)]
     if task.must_open and not reached:
         reasons.append(f"never reached {task.must_open[0]}")
+    missing_fields: list[str] = []
+    if task.output == "brief":
+        from shopper.browse.kaggle import CompetitionBrief
+
+        if result.data is None:
+            reasons.append("no structured brief (answered in plain text)")
+        else:
+            missing_fields = CompetitionBrief(**result.data).missing()
+            if missing_fields:
+                reasons.append("brief fields empty: " + ", ".join(missing_fields))
     return {
         "task": task.id,
         "start_url": task.start_url,
@@ -152,6 +198,8 @@ def grade(task: BenchTask, result: BrowseResult) -> dict[str, Any]:
         "must_open": list(task.must_open),
         "reached": reached,
         "opened": list(result.opened),
+        "notes": list(result.notes),
+        "data": result.data,
     }
 
 
@@ -200,6 +248,7 @@ async def run_task(task: BenchTask, *, client: Any, step_cap: int, price_source:
         model_settings=client.pydantic_settings(),
         progress=lambda text: out(f"{task.id}> … {text}"),
         start_urls=(task.start_url,),
+        output_type=output_type_for(task),
         **browse_kwargs,
     )
     verdict = grade(task, result)
@@ -225,7 +274,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list:
         for task in TASKS:
-            print(f"{task.id}: {task.question}\n    {task.start_url}")
+            question = task.question or "(fixed-field competition brief)"
+            print(f"{task.id}: {question}\n    {task.start_url}")
         return 0
     known = {t.id: t for t in TASKS}
     unknown = [t for t in args.task if t not in known]
