@@ -133,3 +133,23 @@ def test_has_results_needs_links_out_and_no_block():
     assert not has_results(snap(title="Just a moment...", links=links))
     redirects = [f"https://duckduckgo.com/l/?uddg=https%3A%2F%2Fsite{i}.example" for i in range(3)]
     assert has_results(snap(links=redirects, url="https://lite.duckduckgo.com/lite/?q=x"))
+
+
+def test_search_says_plainly_when_no_engine_has_results():
+    import asyncio
+
+    from shopper.browse.core import Browser, BrowserError
+
+    browser = Browser(search_urls=("https://one.example/?q={query}", "https://two.example/?q={query}"))
+
+    async def fake_open(url):
+        if "one.example" in url:
+            raise BrowserError("The page did not load")
+        return snap(title="Search", text="", url=url)
+
+    browser._open = fake_open
+    with pytest.raises(BrowserError) as err:
+        asyncio.run(browser.search("acme"))
+    assert "No search engine returned results" in str(err.value)
+    assert [x["engine"] for x in browser.last_search] == ["one.example", "two.example"]
+    assert browser.last_search[1]["result"] == "no results"

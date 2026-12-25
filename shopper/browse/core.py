@@ -359,6 +359,7 @@ class Browser:
         self.url_guard = url_guard
         # One search URL (tests, a fixed engine) or a list to try in order.
         self.search_urls = (search_url,) if search_url else tuple(search_urls)
+        self.last_search: list[dict] = []  # which engines the last search tried, for the run log
         self.executable_path = executable_path
         self._playwright: Any = None
         self._browser: Any = None
@@ -432,22 +433,27 @@ class Browser:
         if not query:
             raise BrowserError("The search query is empty.")
         async with self._lock:
-            last: PageSnapshot | None = None
-            failures: list[str] = []
+            self.last_search = []
             for template in self.search_urls:
                 url = template.format(query=quote_plus(query))
+                engine = urlparse(url).netloc
                 try:
                     snap = await self._open(url)
                 except BrowserError as exc:
-                    failures.append(f"{urlparse(url).netloc}: {exc}")
+                    self.last_search.append({"engine": engine, "result": f"error: {exc}"[:200]})
                     continue
                 if has_results(snap):
+                    self.last_search.append({"engine": engine, "result": "results",
+                                             "links": len(snap.elements)})
                     return snap
-                last = snap
-                failures.append(f"{urlparse(url).netloc}: {snap.blocked_reason or 'no results'}")
-            if last is None:
-                raise BrowserError("Every search engine failed. " + "; ".join(failures))
-            return last
+                self.last_search.append({"engine": engine,
+                                         "result": snap.blocked_reason or "no results",
+                                         "title": snap.title[:80]})
+            tried = "; ".join(f"{t['engine']}: {t['result']}" for t in self.last_search)
+            raise BrowserError(
+                "No search engine returned results (" + tried + "). Searching doesn't work "
+                "right now: use the page you were given or links you've seen, or answer."
+            )
 
     async def open(self, url: str) -> PageSnapshot:
         """Open a public http(s) URL."""

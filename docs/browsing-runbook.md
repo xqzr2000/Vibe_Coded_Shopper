@@ -56,6 +56,18 @@ The last word is why the run stopped:
 
 Only use public products. The run logs are pushed to this public repo, and they hold the pages the browser read.
 
+## 3b. Run the fixed-page bench (no chat)
+
+The bench tests the browsing agent on its own, away from Mom and Bestie. Each of its five tasks starts from a public page (four Kaggle competition pages and one scikit-learn docs page) and asks one question with a known answer:
+
+```bash
+python -m shopper.browse.bench --list   # see the tasks
+python -m shopper.browse.bench          # run all five
+python -m shopper.browse.bench --task kaggle-titanic-metric
+```
+
+It prints progress lines, then one line per task, `PASS` or `FAIL` with the reasons, and the totals. A task passes when the run ends with an answer, the answer has the expected words, and it cites a page the browser actually opened on the task's site, all within the step cap. Bench runs write the same run logs, with the grade inside, so the report and the push below work the same way.
+
 ## 4. Look at the report
 
 ```bash

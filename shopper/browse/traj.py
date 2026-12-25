@@ -42,6 +42,8 @@ class Run:
     sources_kept: int = 0
     sources_claimed: int = 0
     error: str = ""
+    bench_passed: bool | None = None  # set for bench runs only
+    bench_reasons: list[str] = field(default_factory=list)
 
 
 def load_run(path: Path) -> Run:
@@ -71,6 +73,8 @@ def load_run(path: Path) -> Run:
         sources_kept=len(answer.get("kept_sources") or []),
         sources_claimed=len(answer.get("sources") or []),
         error=error,
+        bench_passed=(data.get("bench") or {}).get("passed"),
+        bench_reasons=list((data.get("bench") or {}).get("reasons") or []),
     )
 
 
@@ -83,8 +87,9 @@ def load_runs(paths: list[Path]) -> list[Run]:
 
 def _row(run: Run) -> str:
     snap = f"{max(run.snapshot_tokens):,}" if run.snapshot_tokens else "-"
+    mark = "" if run.bench_passed is None else ("PASS " if run.bench_passed else "FAIL ")
     return (
-        f"| {run.query[:40]} | {run.stop_reason} | {run.steps} | {run.tool_calls} | "
+        f"| {mark}{run.query[:40]} | {run.stop_reason} | {run.steps} | {run.tool_calls} | "
         f"{run.input_tokens:,} | {run.output_tokens:,} | {snap} | {len(run.tool_errors)} | "
         f"{run.sources_kept}/{run.sources_claimed} | ${run.cost_usd:.4f} | {run.seconds:.0f}s |"
     )
@@ -111,6 +116,14 @@ def batch_section(name: str, runs: list[Run]) -> list[str]:
         f"{total_in:,} in / {total_out:,} out tokens; ${sum(r.cost_usd for r in runs):.4f}; "
         f"average page snapshot {sum(snaps) // len(snaps) if snaps else 0:,} tokens."
     )
+    bench = [r for r in runs if r.bench_passed is not None]
+    if bench:
+        failed = [r for r in bench if not r.bench_passed]
+        line = f"Bench: {len(bench) - len(failed)}/{len(bench)} passed."
+        if failed:
+            line += " Failed: " + "; ".join(
+                f"{r.query} ({', '.join(r.bench_reasons) or 'no reason'})" for r in failed) + "."
+        lines += ["", line]
     lines += ["", HEADER] + [_row(r) for r in runs] + [""]
     problems = [r for r in runs if r.tool_errors or r.error]
     if problems:

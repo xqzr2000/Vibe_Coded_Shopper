@@ -175,3 +175,37 @@ def test_prompts_ask_for_short_replies_without_links():
     for prompt in (BESTIE_PROMPT, MOM_PROMPT):
         assert "at most three bullet points" in prompt.lower()
         assert "Don't write any web addresses" in prompt
+
+
+def test_bestie_keeps_the_shopping_wording_in_its_own_task(monkeypatch):
+    seen = {}
+
+    async def fake_run(task, **kwargs):
+        seen["task"] = task
+        seen["start_urls"] = kwargs.get("start_urls")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setenv("SHOPPER_BROWSE", "1")
+    monkeypatch.setattr("shopper.browse.agent.run_browse", fake_run)
+    from shopper.item_context import ItemContext
+
+    class Provider:
+        name = "zai"
+
+    class Client:
+        provider, model, reasoning_effort, api_key = Provider(), "glm", None, "k"
+
+        def prices(self, model=None):
+            return 0.15, 0.50
+
+        def pydantic_model(self, model=None):
+            return object()
+
+        def pydantic_settings(self):
+            return None
+
+    item = ItemContext("https://shop.example/acme", "url", "Product page: Acme X1", "Acme X1")
+    bestie().browse_item(client=Client(), item=item, search_query="Acme X1")
+    assert seen["task"].startswith("Research this shopping item on public web pages: Acme X1")
+    assert "prices with their currency" in seen["task"]
+    assert seen["start_urls"] == ("https://shop.example/acme",)

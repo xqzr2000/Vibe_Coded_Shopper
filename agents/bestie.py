@@ -139,9 +139,12 @@ Recent chat:
             return None
 
         steps = browse_step_cap()
-        task = f"Research this shopping item on public web pages: {search_query}"
+        task = (
+            f"Research this shopping item on public web pages: {search_query}\n"
+            "Report specs, prices with their currency, and review points."
+        )
         if item.kind == "url":
-            task += f"\nThe user pasted this product page; open it first: {item.original_input}"
+            task += f"\nThe user pasted this product page: {item.original_input}"
         input_price, output_price = client.prices(self.model_override)
         recorder = RunRecorder(
             task=task,
