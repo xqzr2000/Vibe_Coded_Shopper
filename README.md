@@ -137,6 +137,12 @@ mom> ...
 --------
 ```
 
+## Agentic browsing (in progress)
+
+`shopper/browse/core.py` is a small Playwright wrapper for an agent loop: `search`, `open`, `snapshot`, `click` and `fill`. Instead of raw HTML, each step returns a trimmed snapshot: the page title and URL, up to 60 numbered links, buttons and fields, and about 3,000 characters of the page's main text. It refuses private and local addresses, never lists or fills password fields, and only submits search boxes. It imports nothing else from the Shopper, so it can move to another project as one folder.
+
+It isn't wired into the agents yet. The Codespace installs Chromium for it; locally, run `python -m playwright install chromium` once. Without Chromium the browser tests are skipped.
+
 ## Repository layout
 
 ```text
@@ -150,6 +156,7 @@ mom> ...
 │   └── mom.py
 ├── shopper/
 │   ├── agent.py
+│   ├── browse/          # browser core for agentic browsing (Playwright)
 │   ├── cli.py
 │   ├── group_chat.py
 │   ├── item_context.py
