@@ -182,3 +182,101 @@ def test_api_key_never_reaches_the_run_file(tmp_path):
     text = rec.path.read_text()
     assert key not in text and "hyi-" not in text
     assert "[redacted]" in text
+
+
+def test_open_page_refuses_addresses_it_never_saw(tmp_path):
+    model, _ = scripted(("open_page", {"url": "https://guessed.example/review"}), "answer")
+    rec = recorder(tmp_path)
+    asyncio.run(run_browse("t", model=model, recorder=rec, browser_factory=FakeBrowser))
+    end = [e for e in rec.events if e["type"] == "tool_end"][0]
+    assert end["is_error"] and "wasn't on any page you've seen" in end["content"]
+
+
+def test_open_page_allows_links_from_a_snapshot_and_the_users_url(tmp_path):
+    model, _ = scripted(("web_search", {"query": "acme"}), ("open_page", {"url": PRODUCT_URL + "#reviews"}),
+                        ("open_page", {"url": "https://user.example/item"}), "answer")
+    rec = recorder(tmp_path)
+    asyncio.run(run_browse("t", model=model, recorder=rec, browser_factory=FakeBrowser,
+                           start_urls=("https://user.example/item",)))
+    ends = [e for e in rec.events if e["type"] == "tool_end"]
+    assert [e["step"] for e in ends] == [0, 1, 2, 3]  # step 0 is the given page, opened up front
+    assert [e["is_error"] for e in ends] == [False, False, False, False]
+
+
+def test_last_step_offers_only_the_answer(tmp_path):
+    seen = []
+
+    def model(messages, info):
+        seen.append(([t.name for t in info.function_tools], info.instructions or ""))
+        if len(seen) < 3:
+            return ModelResponse(parts=[ToolCallPart("web_search", {"query": "acme"})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name,
+                                                 {"summary": "Found nothing useful.", "sources": []})])
+
+    result = asyncio.run(run_browse("t", model=FunctionModel(model), recorder=recorder(tmp_path),
+                                    browser_factory=FakeBrowser, step_cap=3))
+    assert result.answered
+    assert seen[0][0] and seen[1][0]  # browsing tools on steps 1 and 2
+    assert seen[2][0] == []  # step 3 of 3: answer only
+    assert "This is your last step" in seen[2][1] and "This is your last step" not in seen[0][1]
+
+
+def test_the_given_page_is_open_before_the_first_model_call(tmp_path):
+    browsers = []
+
+    def factory():
+        browsers.append(FakeBrowser())
+        return browsers[-1]
+
+    model, seen = scripted("answer")
+    rec = recorder(tmp_path)
+    asyncio.run(run_browse("What is it?", model=model, recorder=rec, browser_factory=factory,
+                           start_urls=("https://user.example/item",)))
+    assert browsers[0].calls == [("open", "https://user.example/item")]
+    first_prompt = seen[0][0].parts[-1].content
+    assert first_prompt.startswith("What is it?")
+    assert "The starting page is already open:\nPage: Opened" in first_prompt
+    start = [e for e in rec.events if e["type"] == "tool_start"][0]
+    assert start["step"] == 0 and start["name"] == "open_page"
+
+
+def test_a_plain_text_answer_is_accepted_and_its_urls_become_sources(tmp_path):
+    calls = []
+
+    def model(messages, info):
+        calls.append(info)
+        if len(calls) == 1:
+            return ModelResponse(parts=[ToolCallPart("web_search", {"query": "acme"})])
+        return ModelResponse(parts=[ToolCallPart("click", {"ref": 1})]) if len(calls) == 2 else \
+            ModelResponse(parts=[TextPart(f"It costs $199 ({PRODUCT_URL}/). Also see https://never.example/x.")])
+
+    rec = recorder(tmp_path)
+    result = asyncio.run(run_browse("t", model=FunctionModel(model), recorder=rec,
+                                    browser_factory=FakeBrowser, step_cap=3))
+    assert calls[-1].allow_text_output and calls[-1].function_tools == []
+    assert result.answered and "$199" in result.summary
+    assert [s.url for s in result.sources] == [PRODUCT_URL]  # trailing slash ignored, unseen URL dropped
+    saved = json.loads(rec.path.read_text())
+    assert saved["summary"]["stop_reason"] == "answered" and saved["summary"]["steps"] == 3
+
+
+def test_web_search_logs_which_engines_it_tried(tmp_path):
+    class LoggingBrowser(FakeBrowser):
+        async def search(self, query):
+            self.last_search = [{"engine": "html.duckduckgo.com", "result": "a search error page"},
+                                {"engine": "lite.duckduckgo.com", "result": "results", "links": 9}]
+            return await super().search(query)
+
+    model, _ = scripted(("web_search", {"query": "acme"}), "answer")
+    rec = recorder(tmp_path)
+    asyncio.run(run_browse("t", model=model, recorder=rec, browser_factory=LoggingBrowser))
+    logged = [e for e in rec.events if e["type"] == "search_engines"]
+    assert logged and logged[0]["query"] == "acme"
+    assert [x["engine"] for x in logged[0]["engines"]] == ["html.duckduckgo.com", "lite.duckduckgo.com"]
+
+
+def test_browse_instructions_are_not_about_shopping():
+    from shopper.browse.agent import BROWSE_INSTRUCTIONS
+
+    for word in ("price", "spec", "review", "shopping", "item"):
+        assert word not in BROWSE_INSTRUCTIONS.lower()

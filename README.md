@@ -143,6 +143,15 @@ Bestie now browses before it answers. A small [Pydantic AI](https://ai.pydantic.
 
 The links Bestie shows under "Pages I read" come from pages the browser actually opened, never from the model's text. If browsing can't start, hits its step cap or fails, Bestie falls back to the fixed DuckDuckGo search, as before.
 
+A few rules keep the loop on track:
+
+- `web_search` tries DuckDuckGo's HTML page, then DuckDuckGo Lite, then Bing, and keeps the first one that returns real results. If none does, it says so instead of showing an empty page, and the run log records what each engine returned.
+- `open_page` only opens links that appeared on a page the browser saw, or the URL the user gave, so the model can't guess addresses.
+- Bot checks, access-denied pages and 404s are labelled in the snapshot, so the model moves on instead of retrying.
+- Tool calls run one at a time on the single tab, and on the last allowed step the model is only offered the answer.
+
+While agents work, the chat prints short progress lines such as `mom> … pondering` or `bestie> … step 2/8: opening example.com`. Pydantic AI's startup banner and version check are turned off, so they don't appear mid-chat. Bestie and Mom keep replies to a line and at most three bullets, and leave links to the app: the "Pages I read" list and up to two second-hand eBay listings are printed by the Shopper itself.
+
 | Setting | Default | What it does |
 |---|---|---|
 | `SHOPPER_BROWSE` | `1` | `0` turns browsing off and uses the fixed search |
@@ -150,6 +159,8 @@ The links Bestie shows under "Pages I read" come from pages the browser actually
 | `SHOPPER_RUNS_DIR` | `runs` | Where run logs are written |
 
 The browser core (`shopper/browse/core.py`) refuses private and local addresses, never lists or fills password fields, only submits search boxes, and starts every run with a fresh browser and no saved cookies. It imports nothing else from the Shopper, so it can move to another project as one folder. The Codespace installs Chromium; locally, run `python -m playwright install chromium` once.
+
+To test the browsing agent without the chat, run `python -m shopper.browse.bench`: five fixed tasks that start from public pages (Kaggle competition pages and one scikit-learn docs page), each graded pass or fail. The page a task gives is opened before the model's first step, and a plain-text answer is accepted as well as a structured one. See [docs/browsing-runbook.md](docs/browsing-runbook.md).
 
 ### Run logs
 

@@ -44,6 +44,8 @@ class ShopperAgent:
     system_prompt: str
     needs_web_search: bool = False
     needs_marketplace_search: bool = False
+    # Shown while this agent works on a turn, e.g. "mom> … pondering".
+    working_text: str = "thinking"
     # Lines for the chat to show after this agent's turn (e.g. a browse-run summary).
     # The group chat empties it after each turn.
     notes: list[str] = field(default_factory=list, compare=False, repr=False)
@@ -110,7 +112,7 @@ Optional marketplace/tool context:
 Recent group-chat transcript:
 {transcript}
 
-Reply only as {self.display_name}. React naturally to the user's current item and, when useful, to what the other agents already said. Keep it concise enough for a terminal chat.
+Reply only as {self.display_name}. React naturally to the user's current item and, when useful, to what the other agents already said. Keep it short and scannable for a terminal chat, and don't write any web addresses: the app shows links itself.
 Never output moderation, policy, classifier, router, or safety-status metadata such as "Safety Check: safe". Do not label your answer as a safety check.
 {extra_instructions}
 """

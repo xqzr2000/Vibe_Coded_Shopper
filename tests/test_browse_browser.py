@@ -140,10 +140,32 @@ def test_search_uses_the_configured_search_url(site):
 
     snap = run(go())
     assert "You searched for noise cancelling" in snap.text
+    assert result_links(snap) == 3
+
+
+def result_links(snap):
+    return sum(1 for e in snap.elements if e.href and ".example/" in e.href)
+
+
+def test_search_raises_when_no_engine_has_results(site):
+    from shopper.browse.core import BrowserError
+
+    async def go():
+        async with Browser(url_guard=_local_only(site),
+                           search_urls=(f"{site}/product.html?q={{query}}",)) as b:
+            try:
+                await b.search("acme")
+            except BrowserError as exc:
+                return str(exc), b.last_search
+        return "", []
+
+    message, tried = run(go())
+    assert "No search engine returned results" in message
+    assert tried[0]["result"] == "no results"
 
 
 def test_loop_drives_the_real_browser(site, tmp_path):
-    """The Pydantic AI loop on real Chromium, with a scripted model: search, click, answer."""
+    """The Pydantic AI loop on real Chromium, with a scripted model: given page, click, answer."""
     import json
 
     from pydantic_ai.messages import ModelResponse, ToolCallPart
@@ -154,10 +176,8 @@ def test_loop_drives_the_real_browser(site, tmp_path):
 
     def model(messages, info):
         calls = sum(1 for m in messages if getattr(m, "kind", "") == "response")
-        if calls == 0:
-            return ModelResponse(parts=[ToolCallPart("open_page", {"url": f"{site}/product.html"})])
-        if calls == 1:
-            text = messages[-1].parts[0].content
+        if calls == 0:  # the given product page is already in the first prompt
+            text = messages[0].parts[-1].content
             ref = next(line.split("]")[0].strip("[") for line in text.splitlines() if "Read 120 reviews" in line)
             return ModelResponse(parts=[ToolCallPart("click", {"ref": int(ref)})])
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {
@@ -165,7 +185,8 @@ def test_loop_drives_the_real_browser(site, tmp_path):
 
     rec = RunRecorder(task="Research Acme X1", runs_dir=tmp_path)
     result = run(run_browse("Research Acme X1", model=FunctionModel(model), recorder=rec,
-                            browser_factory=lambda: Browser(url_guard=_local_only(site))))
+                            browser_factory=lambda: Browser(url_guard=_local_only(site)),
+                            start_urls=(f"{site}/product.html",)))
     assert result.answered, result.error
     assert [s.url for s in result.sources] == [f"{site}/reviews.html"]
     data = json.loads(rec.path.read_text())

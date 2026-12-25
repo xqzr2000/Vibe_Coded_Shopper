@@ -130,7 +130,8 @@ def test_browse_item_runs_the_loop_with_the_clients_model_and_cap(monkeypatch, t
 
     seen = {}
 
-    async def fake_run(task, *, model, recorder, step_cap, model_settings):
+    async def fake_run(task, *, model, recorder, step_cap, model_settings, progress, start_urls):
+        progress("step 1/8: thinking")
         seen.update(task=task, model=model.model_name, cap=step_cap, settings=model_settings,
                     secrets=recorder.secrets, price=recorder.pricing.input_per_million)
         recorder.finish(messages_json=None, stop_reason="answered")
@@ -148,3 +149,63 @@ def test_browse_item_runs_the_loop_with_the_clients_model_and_cap(monkeypatch, t
     assert seen["secrets"] == ("z" * 20,) and seen["price"] == 0.15
     assert "Acme X1" in seen["task"]
     assert agent.notes and agent.notes[0].startswith("browse run ")
+
+
+def test_used_listings_are_rendered_by_the_app_not_the_model(monkeypatch):
+    from shopper.marketplaces import MarketplaceListing
+
+    def market(query):
+        return MarketplaceSearchResult(
+            marketplace="eBay", query=query, search_url="https://www.ebay.com/sch/i.html?_nkw=acme",
+            listings=tuple(MarketplaceListing(f"Acme X1 #{i}", "$120", "Used", f"https://www.ebay.com/itm/{i}")
+                           for i in range(1, 4)))
+
+    agent = bestie()
+    answer = agent.run_turn(client=FakeClient(), item=build_item_context("acme x1"), history=[],
+                            marketplace_searcher=market, web_searcher=fake_web_search)
+    assert answer.endswith("Second-hand on eBay:\n- Acme X1 #1 ($120 · Used) — https://www.ebay.com/itm/1\n"
+                           "- Acme X1 #2 ($120 · Used) — https://www.ebay.com/itm/2")
+    assert "itm/3" not in answer
+
+
+def test_prompts_ask_for_short_replies_without_links():
+    from agents.bestie import BESTIE_PROMPT
+    from agents.mom import MOM_PROMPT
+
+    for prompt in (BESTIE_PROMPT, MOM_PROMPT):
+        assert "at most three bullet points" in prompt.lower()
+        assert "Don't write any web addresses" in prompt
+
+
+def test_bestie_keeps_the_shopping_wording_in_its_own_task(monkeypatch):
+    seen = {}
+
+    async def fake_run(task, **kwargs):
+        seen["task"] = task
+        seen["start_urls"] = kwargs.get("start_urls")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setenv("SHOPPER_BROWSE", "1")
+    monkeypatch.setattr("shopper.browse.agent.run_browse", fake_run)
+    from shopper.item_context import ItemContext
+
+    class Provider:
+        name = "zai"
+
+    class Client:
+        provider, model, reasoning_effort, api_key = Provider(), "glm", None, "k"
+
+        def prices(self, model=None):
+            return 0.15, 0.50
+
+        def pydantic_model(self, model=None):
+            return object()
+
+        def pydantic_settings(self):
+            return None
+
+    item = ItemContext("https://shop.example/acme", "url", "Product page: Acme X1", "Acme X1")
+    bestie().browse_item(client=Client(), item=item, search_query="Acme X1")
+    assert seen["task"].startswith("Research this shopping item on public web pages: Acme X1")
+    assert "prices with their currency" in seen["task"]
+    assert seen["start_urls"] == ("https://shop.example/acme",)

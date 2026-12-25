@@ -7,6 +7,7 @@ from shopper.agent import ChatMessage, MarketplaceSearcher, ShopperAgent, WebSea
 from shopper.item_context import ItemContext
 from shopper.marketplaces import search_ebay
 from shopper.llm import LLMClient, LLMError, QuotaExceededError
+from shopper.progress import report
 from shopper.web_search import search_public_web
 
 
@@ -51,6 +52,7 @@ class GroupChat:
         turns: list[AgentTurn] = []
 
         for agent in order:
+            report(agent.display_name, agent.working_text)
             try:
                 answer = agent.run_turn(
                     client=self.client,

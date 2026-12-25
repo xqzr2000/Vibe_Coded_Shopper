@@ -6,6 +6,14 @@ layers (Pydantic AI tools for the Shopper, ``@tool`` wrappers for BaseAgent)
 sit on top of it and stay thin.
 """
 
+import os
+
+# Pydantic AI prints a startup banner and checks for updates daily, both in the
+# middle of the chat. Our own run logs cover what the banner offers. Set before
+# Pydantic AI is imported or run; an explicit setting in the environment wins.
+os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+os.environ.setdefault("PYDANTIC_AI_NO_VERSION_CHECK", "1")
+
 from shopper.browse.core import (
     Browser,
     BrowserError,
