@@ -48,6 +48,8 @@ type_text(ref, text, submit) act on a numbered element from the newest page; rea
 shows the newest page again. Every tool returns a snapshot: title, URL, numbered elements
 and the page's main text. Only the newest snapshot is kept; older ones become a one-line note.
 If the task gives you a starting page, it is already open and shown in the task: read it first.
+If the answer isn't on that page, follow its tabs or links (click a tab by its number) to the
+page that has it.
 
 Call one tool at a time. You have a small budget of steps: use the page you were given, or
 search once, open the one or two most useful pages, then answer. Only open links you saw on a
@@ -112,6 +114,7 @@ class BrowseResult:
     sources: list[Source] = field(default_factory=list)
     error: str = ""
     recorder: RunRecorder | None = None
+    opened: list[str] = field(default_factory=list)  # every page URL the browser showed the model
 
     @property
     def answered(self) -> bool:
@@ -396,4 +399,5 @@ async def run_browse(
         sources=sources,
         error=error,
         recorder=recorder,
+        opened=list(pages),
     )

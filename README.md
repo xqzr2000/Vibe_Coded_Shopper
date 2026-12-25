@@ -160,7 +160,7 @@ While agents work, the chat prints short progress lines such as `mom> … ponder
 
 The browser core (`shopper/browse/core.py`) refuses private and local addresses, never lists or fills password fields, only submits search boxes, and starts every run with a fresh browser and no saved cookies. It imports nothing else from the Shopper, so it can move to another project as one folder. The Codespace installs Chromium; locally, run `python -m playwright install chromium` once.
 
-To test the browsing agent without the chat, run `python -m shopper.browse.bench`: five fixed tasks that start from public pages (Kaggle competition pages and one scikit-learn docs page), each graded pass or fail. The page a task gives is opened before the model's first step, and a plain-text answer is accepted as well as a structured one. See [docs/browsing-runbook.md](docs/browsing-runbook.md).
+To test the browsing agent without the chat, run `python -m shopper.browse.bench`: seven fixed tasks that start from public pages (Kaggle competition pages and one scikit-learn docs page), each graded pass or fail. Three of them start on a competition's overview page and can only be answered from its Data tab. Pages that build themselves with JavaScript are given up to 8 seconds to show their text before the snapshot is taken. The page a task gives is opened before the model's first step, and a plain-text answer is accepted as well as a structured one. See [docs/browsing-runbook.md](docs/browsing-runbook.md).
 
 ### Run logs
 

@@ -38,6 +38,9 @@ SEARCH_URLS = (
     "https://lite.duckduckgo.com/lite/?q={query}",
     "https://www.bing.com/search?q={query}",
 )
+DEFAULT_SETTLE_SECONDS = 8.0
+SETTLE_POLL_SECONDS = 0.4
+NETWORK_IDLE_SECONDS = 5.0
 MIN_RESULT_LINKS = 3
 
 # Signs that a page is a block, a bot check or a dead end, not content.
@@ -119,6 +122,11 @@ class PageSnapshot:
     text: str = ""
     total_text_chars: int = 0
     status: int | None = None  # HTTP status of the last navigation, when known
+
+    @property
+    def is_blank(self) -> bool:
+        """Nothing to read yet: no text and almost no elements (a page still building itself)."""
+        return not self.text.strip() and self.total_elements <= 2
 
     @property
     def blocked_reason(self) -> str:
@@ -351,8 +359,12 @@ class Browser:
         search_url: str | None = None,
         search_urls: tuple[str, ...] = SEARCH_URLS,
         executable_path: str | None = None,
+        settle_seconds: float = DEFAULT_SETTLE_SECONDS,
     ) -> None:
         self.headless = headless
+        # Pages that build themselves with JavaScript (Kaggle) are blank right after load:
+        # wait up to this long for text to appear before handing the snapshot back.
+        self.settle_seconds = settle_seconds
         self.max_elements = max_elements
         self.max_text_chars = max_text_chars
         self.timeout_ms = timeout_ms
@@ -468,7 +480,7 @@ class Browser:
             self._status = response.status if response is not None else None
 
         await self._navigate(go)
-        return await self._snapshot()
+        return await self._settled_snapshot()
 
     async def snapshot(self) -> PageSnapshot:
         """Number the page's visible elements and return the trimmed view."""
@@ -486,6 +498,36 @@ class Browser:
         )
         return self._last
 
+    async def _wait_network_idle(self, seconds: float) -> None:
+        """Wait for the page's network to go quiet, but never longer than ``seconds``."""
+        try:
+            await self.page.wait_for_load_state("networkidle", timeout=int(seconds * 1000))
+        except Exception:  # pages that never go quiet (analytics, sockets) just use the time
+            pass
+
+    async def _settled_snapshot(self, before: PageSnapshot | None = None) -> PageSnapshot:
+        """Snapshot once the page has settled.
+
+        Pages that build themselves with JavaScript (Kaggle) first show a cookie banner or
+        nothing, and after a tab click the old tab's text can linger under the new URL. So:
+        wait for the network to go quiet, then poll until two snapshots in a row match, the
+        page isn't blank, and the text isn't the old page's text under a new URL. All of it
+        within ``settle_seconds``.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settle_seconds
+        await self._wait_network_idle(min(NETWORK_IDLE_SECONDS, self.settle_seconds))
+        snap = await self._snapshot()
+        while loop.time() < deadline:
+            await asyncio.sleep(SETTLE_POLL_SECONDS)
+            again = await self._snapshot()
+            stale = (before is not None and again.url != before.url and again.text == before.text)
+            if again.text == snap.text and again.total_elements == snap.total_elements \
+                    and not again.is_blank and not stale:
+                return again
+            snap = again
+        return snap
+
     async def click(self, ref: int) -> PageSnapshot:
         """Click an element by its number from the latest snapshot."""
         async with self._lock:
@@ -497,8 +539,9 @@ class Browser:
                 return await self._open(element.href)
             locator = self.page.locator(f"[{REF_ATTR}='{ref}']")
             self._status = None
+            before = self._last
             await self._navigate(lambda: locator.click())
-            return await self._snapshot()
+            return await self._settled_snapshot(before)
 
     async def fill(self, ref: int, text: str, *, submit: bool = False) -> PageSnapshot:
         """Type into a field; ``submit`` presses Enter, for search fields only."""
@@ -519,6 +562,7 @@ class Browser:
         if submit:
             self._status = None
             await self._navigate(lambda: locator.press("Enter"))
+            return await self._settled_snapshot()
         return await self._snapshot()
 
     # -- helpers
