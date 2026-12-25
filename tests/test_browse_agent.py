@@ -182,3 +182,39 @@ def test_api_key_never_reaches_the_run_file(tmp_path):
     text = rec.path.read_text()
     assert key not in text and "hyi-" not in text
     assert "[redacted]" in text
+
+
+def test_open_page_refuses_addresses_it_never_saw(tmp_path):
+    model, _ = scripted(("open_page", {"url": "https://guessed.example/review"}), "answer")
+    rec = recorder(tmp_path)
+    asyncio.run(run_browse("t", model=model, recorder=rec, browser_factory=FakeBrowser))
+    end = [e for e in rec.events if e["type"] == "tool_end"][0]
+    assert end["is_error"] and "wasn't on any page you've seen" in end["content"]
+
+
+def test_open_page_allows_links_from_a_snapshot_and_the_users_url(tmp_path):
+    model, _ = scripted(("web_search", {"query": "acme"}), ("open_page", {"url": PRODUCT_URL + "#reviews"}),
+                        ("open_page", {"url": "https://user.example/item"}), "answer")
+    rec = recorder(tmp_path)
+    asyncio.run(run_browse("t", model=model, recorder=rec, browser_factory=FakeBrowser,
+                           start_urls=("https://user.example/item",)))
+    ends = [e for e in rec.events if e["type"] == "tool_end"]
+    assert [e["is_error"] for e in ends] == [False, False, False]
+
+
+def test_last_step_offers_only_the_answer(tmp_path):
+    seen = []
+
+    def model(messages, info):
+        seen.append(([t.name for t in info.function_tools], info.instructions or ""))
+        if len(seen) < 3:
+            return ModelResponse(parts=[ToolCallPart("web_search", {"query": "acme"})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name,
+                                                 {"summary": "Found nothing useful.", "sources": []})])
+
+    result = asyncio.run(run_browse("t", model=FunctionModel(model), recorder=recorder(tmp_path),
+                                    browser_factory=FakeBrowser, step_cap=3))
+    assert result.answered
+    assert seen[0][0] and seen[1][0]  # browsing tools on steps 1 and 2
+    assert seen[2][0] == []  # step 3 of 3: answer only
+    assert "This is your last step" in seen[2][1] and "This is your last step" not in seen[0][1]

@@ -21,6 +21,8 @@ Safety rules kept here, not in prompts:
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import ipaddress
 import socket
 from collections.abc import Callable
@@ -29,6 +31,28 @@ from typing import Any
 from urllib.parse import quote_plus, urlparse
 
 SEARCH_URL = "https://html.duckduckgo.com/html/?q={query}"
+# Tried in order until one returns real results; search engines often block
+# headless browsers on cloud machines, so one failing is normal.
+SEARCH_URLS = (
+    SEARCH_URL,
+    "https://lite.duckduckgo.com/lite/?q={query}",
+    "https://www.bing.com/search?q={query}",
+)
+MIN_RESULT_LINKS = 3
+
+# Signs that a page is a block, a bot check or a dead end, not content.
+_BLOCK_MARKERS = (
+    ("just a moment", "a Cloudflare bot check"),
+    ("attention required", "a Cloudflare bot check"),
+    ("verify you are human", "a bot check"),
+    ("captcha", "a bot check"),
+    ("access denied", "an access-denied page"),
+    ("error getting results", "a search error page"),
+    ("page not found", "a page-not-found error"),
+    ("no articles found", "an empty page"),
+    ("404", "a page-not-found error"),
+    ("403", "an access-denied page"),
+)
 DEFAULT_MAX_ELEMENTS = 60
 DEFAULT_MAX_TEXT_CHARS = 3_000
 DEFAULT_TIMEOUT_MS = 15_000
@@ -94,10 +118,30 @@ class PageSnapshot:
     total_elements: int = 0
     text: str = ""
     total_text_chars: int = 0
+    status: int | None = None  # HTTP status of the last navigation, when known
+
+    @property
+    def blocked_reason(self) -> str:
+        """Why this page looks like a block or a dead end, or "" if it looks like content."""
+        if self.status is not None and self.status >= 400:
+            return f"HTTP {self.status}"
+        head = f"{self.title} {self.text[:300]}".lower()
+        for marker, reason in _BLOCK_MARKERS:
+            if marker in head and (marker not in ("404", "403") or len(self.text) < 600):
+                return reason
+        return ""
 
     def render(self) -> str:
         """The exact text sent to the model."""
         lines = [f"Page: {self.title or '(no title)'}", f"URL: {self.url}"]
+        if self.blocked_reason:
+            lines.append(
+                f"Note: this looks like {self.blocked_reason}, not the page's content. "
+                "Don't retry it; pick another link or answer with what you have."
+                if not self.blocked_reason.startswith("HTTP")
+                else f"Note: the site answered {self.blocked_reason}. Don't retry it; "
+                "pick another link or answer with what you have."
+            )
         shown = len(self.elements)
         if self.total_elements > shown:
             lines.append(f"Elements (showing {shown} of {self.total_elements}):")
@@ -177,6 +221,21 @@ def build_snapshot(
         text=text,
         total_text_chars=total_chars,
     )
+
+
+def has_results(snapshot: PageSnapshot) -> bool:
+    """True if a search results page links out to at least a few other sites."""
+    if snapshot.blocked_reason:
+        return False
+    own = urlparse(snapshot.url).netloc
+    hosts = set()
+    for element in snapshot.elements:
+        if element.href:
+            parsed = urlparse(element.href)
+            # Result links are often redirects through the engine (/l/?uddg=, /ck/a?).
+            if parsed.netloc and (parsed.netloc != own or "uddg=" in parsed.query or parsed.path.startswith("/ck/")):
+                hosts.add(element.href)
+    return len(hosts) >= MIN_RESULT_LINKS
 
 
 # Runs in the page. Numbers every visible interactive element (clearing old
@@ -289,7 +348,8 @@ class Browser:
         max_text_chars: int = DEFAULT_MAX_TEXT_CHARS,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
         url_guard: UrlGuard = public_url_guard,
-        search_url: str = SEARCH_URL,
+        search_url: str | None = None,
+        search_urls: tuple[str, ...] = SEARCH_URLS,
         executable_path: str | None = None,
     ) -> None:
         self.headless = headless
@@ -297,7 +357,8 @@ class Browser:
         self.max_text_chars = max_text_chars
         self.timeout_ms = timeout_ms
         self.url_guard = url_guard
-        self.search_url = search_url
+        # One search URL (tests, a fixed engine) or a list to try in order.
+        self.search_urls = (search_url,) if search_url else tuple(search_urls)
         self.executable_path = executable_path
         self._playwright: Any = None
         self._browser: Any = None
@@ -305,6 +366,10 @@ class Browser:
         self._page: Any = None
         self._last: PageSnapshot | None = None
         self._blocked: str | None = None
+        self._status: int | None = None
+        # One page, one action at a time: a model that asks for two pages at once
+        # would otherwise have the second navigation cancel the first.
+        self._lock = asyncio.Lock()
 
     # -- lifecycle
 
@@ -362,43 +427,79 @@ class Browser:
     # -- actions the agent can take
 
     async def search(self, query: str) -> PageSnapshot:
-        """Run a web search and return the results page."""
+        """Run a web search, trying each search engine until one returns results."""
         query = " ".join(query.split())
         if not query:
             raise BrowserError("The search query is empty.")
-        return await self.open(self.search_url.format(query=quote_plus(query)))
+        async with self._lock:
+            last: PageSnapshot | None = None
+            failures: list[str] = []
+            for template in self.search_urls:
+                url = template.format(query=quote_plus(query))
+                try:
+                    snap = await self._open(url)
+                except BrowserError as exc:
+                    failures.append(f"{urlparse(url).netloc}: {exc}")
+                    continue
+                if has_results(snap):
+                    return snap
+                last = snap
+                failures.append(f"{urlparse(url).netloc}: {snap.blocked_reason or 'no results'}")
+            if last is None:
+                raise BrowserError("Every search engine failed. " + "; ".join(failures))
+            return last
 
     async def open(self, url: str) -> PageSnapshot:
         """Open a public http(s) URL."""
+        async with self._lock:
+            return await self._open(url)
+
+    async def _open(self, url: str) -> PageSnapshot:
         self.url_guard(url)
-        await self._navigate(lambda: self.page.goto(url, wait_until="domcontentloaded"))
-        return await self.snapshot()
+
+        async def go():
+            response = await self.page.goto(url, wait_until="domcontentloaded")
+            self._status = response.status if response is not None else None
+
+        await self._navigate(go)
+        return await self._snapshot()
 
     async def snapshot(self) -> PageSnapshot:
         """Number the page's visible elements and return the trimmed view."""
+        async with self._lock:
+            return await self._snapshot()
+
+    async def _snapshot(self) -> PageSnapshot:
         try:
             raw = await self.page.evaluate(_SCAN_JS, REF_ATTR)
         except Exception as exc:
             raise BrowserError(f"Could not read the page: {exc}") from exc
-        self._last = build_snapshot(
-            raw, max_elements=self.max_elements, max_text_chars=self.max_text_chars
+        self._last = dataclasses.replace(
+            build_snapshot(raw, max_elements=self.max_elements, max_text_chars=self.max_text_chars),
+            status=self._status,
         )
         return self._last
 
     async def click(self, ref: int) -> PageSnapshot:
         """Click an element by its number from the latest snapshot."""
-        element = self._element(ref)
-        if element.disabled:
-            raise BrowserError(f"Element [{ref}] is disabled.")
-        if element.href and urlparse(element.href).scheme in {"http", "https"}:
-            # Follow links in this page, never in a pop-up tab, and guard them first.
-            return await self.open(element.href)
-        locator = self.page.locator(f"[{REF_ATTR}='{ref}']")
-        await self._navigate(lambda: locator.click())
-        return await self.snapshot()
+        async with self._lock:
+            element = self._element(ref)
+            if element.disabled:
+                raise BrowserError(f"Element [{ref}] is disabled.")
+            if element.href and urlparse(element.href).scheme in {"http", "https"}:
+                # Follow links in this page, never in a pop-up tab, and guard them first.
+                return await self._open(element.href)
+            locator = self.page.locator(f"[{REF_ATTR}='{ref}']")
+            self._status = None
+            await self._navigate(lambda: locator.click())
+            return await self._snapshot()
 
     async def fill(self, ref: int, text: str, *, submit: bool = False) -> PageSnapshot:
         """Type into a field; ``submit`` presses Enter, for search fields only."""
+        async with self._lock:
+            return await self._fill(ref, text, submit=submit)
+
+    async def _fill(self, ref: int, text: str, *, submit: bool) -> PageSnapshot:
         element = self._element(ref)
         if element.role not in {"textbox", "searchbox", "combobox"}:
             raise BrowserError(f"Element [{ref}] is a {element.role}, not a text field.")
@@ -410,8 +511,9 @@ class Browser:
         except Exception as exc:
             raise BrowserError(f"Could not type into [{ref}]: {exc}") from exc
         if submit:
+            self._status = None
             await self._navigate(lambda: locator.press("Enter"))
-        return await self.snapshot()
+        return await self._snapshot()
 
     # -- helpers
 

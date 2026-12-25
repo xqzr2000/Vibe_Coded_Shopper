@@ -165,7 +165,8 @@ def test_loop_drives_the_real_browser(site, tmp_path):
 
     rec = RunRecorder(task="Research Acme X1", runs_dir=tmp_path)
     result = run(run_browse("Research Acme X1", model=FunctionModel(model), recorder=rec,
-                            browser_factory=lambda: Browser(url_guard=_local_only(site))))
+                            browser_factory=lambda: Browser(url_guard=_local_only(site)),
+                            start_urls=(f"{site}/product.html",)))
     assert result.answered, result.error
     assert [s.url for s in result.sources] == [f"{site}/reviews.html"]
     data = json.loads(rec.path.read_text())

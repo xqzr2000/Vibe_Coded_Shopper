@@ -112,7 +112,7 @@ Optional marketplace/tool context:
 Recent group-chat transcript:
 {transcript}
 
-Reply only as {self.display_name}. React naturally to the user's current item and, when useful, to what the other agents already said. Keep it concise enough for a terminal chat.
+Reply only as {self.display_name}. React naturally to the user's current item and, when useful, to what the other agents already said. Keep it short and scannable for a terminal chat, and don't write any web addresses: the app shows links itself.
 Never output moderation, policy, classifier, router, or safety-status metadata such as "Safety Check: safe". Do not label your answer as a safety check.
 {extra_instructions}
 """

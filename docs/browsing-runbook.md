@@ -39,6 +39,8 @@ python shop.py
 
 It should print `shop> Using Z.ai with glm-5.3-flash.` Type three to five public products, one per message. A mix works best: a plain product name, a vaguer one, and one public product page URL.
 
+While the agents work you'll see progress lines like `mom> … pondering`, `bestie> … browsing for acme x1` and `bestie> … step 3/8: opening example.com`.
+
 After Bestie answers, the chat prints a line like this:
 
 ```text

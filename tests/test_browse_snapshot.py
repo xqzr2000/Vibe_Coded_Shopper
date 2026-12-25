@@ -96,3 +96,40 @@ def test_guard_refuses_private_addresses(monkeypatch, ip):
 def test_guard_allows_public_addresses(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", ("93.184.215.14", 0))])
     public_url_guard("https://shop.example/product")
+
+
+from shopper.browse.core import PageSnapshot, has_results  # noqa: E402
+
+
+def snap(title="Acme", text="Lots of real review text " * 40, status=None, links=(), url="https://search.example/?q=x"):
+    return PageSnapshot(url=url, title=title, text=text, status=status,
+                        elements=[Element(ref=i + 1, role="link", name=f"r{i}", href=h) for i, h in enumerate(links)],
+                        total_elements=len(links), total_text_chars=len(text))
+
+
+@pytest.mark.parametrize("title,text,status,reason", [
+    ("Just a moment...", "Checking your browser", None, "a Cloudflare bot check"),
+    ("403 - Access Denied", "", None, "an access-denied page"),
+    ("(no title)", "If this persists, please email us. Error getting results.", None, "a search error page"),
+    ("Sorry", "Sorry! Page not found. The page has moved.", None, "a page-not-found error"),
+    ("Review", "fine", 404, "HTTP 404"),
+])
+def test_blocked_pages_are_labelled(title, text, status, reason):
+    s = snap(title=title, text=text, status=status)
+    assert s.blocked_reason == reason
+    assert "Note:" in s.render().splitlines()[2]
+
+
+def test_a_real_page_mentioning_404_is_not_blocked():
+    s = snap(title="RTX 5070 Ti review", text="It hit 404 fps in one esports test. " + "More text. " * 100)
+    assert s.blocked_reason == ""
+    assert "Note:" not in s.render()
+
+
+def test_has_results_needs_links_out_and_no_block():
+    links = ["https://a.example/1", "https://b.example/2", "https://c.example/3"]
+    assert has_results(snap(links=links))
+    assert not has_results(snap(links=links[:2]))
+    assert not has_results(snap(title="Just a moment...", links=links))
+    redirects = [f"https://duckduckgo.com/l/?uddg=https%3A%2F%2Fsite{i}.example" for i in range(3)]
+    assert has_results(snap(links=redirects, url="https://lite.duckduckgo.com/lite/?q=x"))
