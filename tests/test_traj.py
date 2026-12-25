@@ -34,8 +34,11 @@ def test_compare_matches_runs_by_query(tmp_path):
     make_run(b, "Acme X1")
     make_run(b, "Only in b")
     text = report([a, b])
-    assert "| Acme X1 | step_cap -> answered |" in text
-    assert "Only in b" in text.split("vs")[0]  # listed in its batch, not in the comparison
+    comparison = text[text.index(f"## {a} vs {b}"):]
+    assert "| Acme X1 | step_cap -> answered |" in comparison
+    # "Only in b" is listed in its own batch, not in the comparison.
+    assert "Only in b" in text[: text.index(f"## {a} vs {b}")]
+    assert "Only in b" not in comparison
 
 
 def test_load_runs_and_cli_out(tmp_path, capsys):
