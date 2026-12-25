@@ -8,7 +8,7 @@ from shopper.marketplaces import MarketplaceListing, MarketplaceSearchResult
 from shopper.web_search import WebSearchHit, WebSearchResult
 
 
-class FakeOpenRouterClient:
+class FakeLLMClient:
     def __init__(self):
         self.calls = []
 
@@ -67,7 +67,7 @@ def fake_web_search(query):
 
 
 def test_every_agent_responds_and_later_agent_sees_group_history():
-    client = FakeOpenRouterClient()
+    client = FakeLLMClient()
     chat = GroupChat(
         client=client,
         agents=[MOM, BESTIE],
@@ -79,7 +79,7 @@ def test_every_agent_responds_and_later_agent_sees_group_history():
     turns = chat.respond_all(build_item_context("a racing car"))
 
     assert {turn.speaker for turn in turns} == {"mom", "bestie"}
-    # Bestie uses one OpenRouter call to extract the product and one to talk;
+    # Bestie uses one model call to extract the product and one to talk;
     # Mom uses one call to talk.
     assert len(client.calls) == 3
 

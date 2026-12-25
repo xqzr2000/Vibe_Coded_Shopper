@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from shopper.agent import ChatMessage, MarketplaceSearcher, ShopperAgent, WebSearcher
 from shopper.item_context import ItemContext
 from shopper.marketplaces import search_ebay
-from shopper.openrouter import OpenRouterClient, OpenRouterError
+from shopper.llm import LLMClient, LLMError, QuotaExceededError
 from shopper.web_search import search_public_web
 
 
@@ -17,11 +17,15 @@ class AgentTurn:
     is_error: bool = False
 
 
+class QuotaNotice(Exception):
+    """Raised when the provider's quota is spent, so the CLI can show one notice."""
+
+
 class GroupChat:
     def __init__(
         self,
         *,
-        client: OpenRouterClient,
+        client: LLMClient,
         agents: list[ShopperAgent],
         rng: random.Random | None = None,
         marketplace_searcher: MarketplaceSearcher = search_ebay,
@@ -55,11 +59,15 @@ class GroupChat:
                     marketplace_searcher=self.marketplace_searcher,
                     web_searcher=self.web_searcher,
                 )
-            except OpenRouterError as exc:
+            except QuotaExceededError as exc:
+                # Every later agent would hit the same limit, so stop the turn
+                # and let the user decide whether to switch providers.
+                raise QuotaNotice(str(exc)) from exc
+            except LLMError as exc:
                 turns.append(
                     AgentTurn(
                         speaker=agent.display_name,
-                        text=f"I hit an OpenRouter snag: {exc}",
+                        text=f"I couldn't reach the model: {exc}",
                         is_error=True,
                     )
                 )

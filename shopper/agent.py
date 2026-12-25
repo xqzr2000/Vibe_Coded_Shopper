@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from shopper.item_context import ItemContext
 from shopper.marketplaces import MarketplaceSearchResult, format_marketplace_context
-from shopper.openrouter import OpenRouterClient, OpenRouterError
+from shopper.llm import LLMClient, LLMError
 from shopper.web_search import WebSearchResult, format_web_search_context
 
 
@@ -37,7 +37,7 @@ def clean_agent_reply(text: str) -> str:
 
 @dataclass(frozen=True)
 class ShopperAgent:
-    """A pluggable group-chat agent backed by OpenRouter."""
+    """A pluggable group-chat agent backed by the configured LLM provider."""
 
     slug: str
     display_name: str
@@ -47,13 +47,13 @@ class ShopperAgent:
 
     @property
     def model_override(self) -> str | None:
-        value = os.getenv(f"OPENROUTER_MODEL_{self.slug.upper()}", "").strip()
+        value = os.getenv(f"SHOPPER_MODEL_{self.slug.upper()}", "").strip()
         return value or None
 
     def run_turn(
         self,
         *,
-        client: OpenRouterClient,
+        client: LLMClient,
         item: ItemContext,
         history: list[ChatMessage],
         marketplace_searcher: MarketplaceSearcher,
@@ -78,7 +78,7 @@ class ShopperAgent:
     def respond(
         self,
         *,
-        client: OpenRouterClient,
+        client: LLMClient,
         item: ItemContext,
         history: list[ChatMessage],
         tool_context: str = "",
@@ -134,5 +134,5 @@ Never output moderation, policy, classifier, router, or safety-status metadata s
         )
         cleaned = clean_agent_reply(raw)
         if not cleaned:
-            raise OpenRouterError("The model returned only safety/meta boilerplate.")
+            raise LLMError("The model returned only safety/meta boilerplate.")
         return cleaned

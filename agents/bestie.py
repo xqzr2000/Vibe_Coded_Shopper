@@ -11,7 +11,7 @@ from shopper.agent import (
 )
 from shopper.item_context import ItemContext
 from shopper.marketplaces import format_marketplace_context
-from shopper.openrouter import OpenRouterClient
+from shopper.llm import LLMClient
 from shopper.web_search import WebSearchResult, format_web_search_context
 
 
@@ -48,11 +48,11 @@ class BestieAgent(ShopperAgent):
     def extract_shopping_item(
         self,
         *,
-        client: OpenRouterClient,
+        client: LLMClient,
         item: ItemContext,
         history: list[ChatMessage],
     ) -> str:
-        """Use OpenRouter to normalize the user's message/page into a search phrase."""
+        """Use the model to normalize the user's message/page into a search phrase."""
         transcript = "\n".join(
             f"{message.speaker}> {message.content}" for message in history[-6:]
         )
@@ -103,7 +103,7 @@ Recent chat:
     def run_turn(
         self,
         *,
-        client: OpenRouterClient,
+        client: LLMClient,
         item: ItemContext,
         history: list[ChatMessage],
         marketplace_searcher: MarketplaceSearcher,
