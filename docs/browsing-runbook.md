@@ -16,13 +16,14 @@ Z.ai bills per token, so check that your account has a balance. At Z.ai's list p
 
 Create a new Codespace on `main`: **Code** → **Codespaces** → **Create codespace on main**. Setup installs the requirements and Chromium.
 
-If you reuse an older Codespace, run this first, and restart it if you added the secrets while it was open:
+If you reuse an older Codespace, run its setup script once, and restart the Codespace if you added the secrets while it was open:
 
 ```bash
 git pull
-pip install -r requirements-dev.txt
-python -m playwright install --with-deps chromium
+bash .devcontainer/post-create.sh
 ```
+
+The script installs the requirements and Chromium. It first removes the base image's Yarn package source, whose signing key no longer verifies and otherwise stops the Chromium install with `NO_PUBKEY 62D54FD4003F6525`.
 
 Check the setup. Every test should pass, including the ones that drive Chromium:
 
