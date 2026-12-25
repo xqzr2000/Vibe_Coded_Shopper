@@ -1,8 +1,8 @@
 # Vibe_Coded_Shopper
 
-A terminal-first, OpenRouter-backed multi-agent shopping group chat, inspired by OpenClaw's modular agent approach.
+A terminal-first multi-agent shopping group chat, inspired by OpenClaw's modular agent approach. It runs on [FreeInference](https://freeinference.org/)'s free GLM model, with [Z.ai](https://z.ai/) as a backup you can switch to.
 
-Instead of a single shopping assistant, the repo features a room full of distinct personalities. Each personality lives in its own Python file and can independently communicate through OpenRouter.
+Instead of a single shopping assistant, the repo features a room full of distinct personalities. Each personality lives in its own Python file and talks to the model on its own.
 
 ## Putting the "Fail Fast, Iterate Faster" ideology into practice.
 
@@ -12,43 +12,44 @@ Vibe_Coded_Shopper launches the first project in the "Vibe Coded" series. Its go
 
 ## Codespaces Quick Start: `python shop.py`
 
+The full setup, including the Z.ai backup and how to check it works, is in [docs/freeinference-runbook.md](docs/freeinference-runbook.md).
+
 ### Step 0: Fork or clone this repository to GitHub.
 
-### Step 1: Set up the OpenRouter API Key in GitHub Codespaces
+### Step 1: Set up the FreeInference API key in GitHub Codespaces
 
-**OpenRouter account → API key → GitHub Codespaces Secret → Environment variable → Your code**
+**FreeInference account → API key → GitHub Codespaces secret → Environment variable → Your code**
 
-1. Sign up for free on [OpenRouter](https://openrouter.ai/).
-2. Go to **Keys** / **API Keys**, then click **Create Key** with the name `github-codespace`.
-It will look something like: `sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`
-3. In your GitHub repository, navigate to **Settings** → **Secrets and variables** → **Codespaces** choose this repo → **Codespaces secrets** → **New secret**.
-4. Set the **Name** to: `OPENROUTER_API_KEY`
-5. Paste your OpenRouter key into the **Value** field and click **Add secret**.
+1. Register at [FreeInference](https://freeinference.org/), a free research service run at Harvard SEAS.
+2. In its dashboard, create an API key named `github-codespace`. It starts with `hyi-`.
+3. In your GitHub repository, go to **Settings** → **Secrets and variables** → **Codespaces** → **New repository secret**.
+4. Set the **Name** to `FREEINFERENCE_API_KEY`.
+5. Paste your key into the **Value** field and click **Add secret**.
 
-### Step 2: Spin Up the Codespace
+FreeInference's terms say prompts and responses may be logged and published for research, so only chat about public products here. Don't paste personal details, order history or anything from a signed-in account.
+
+### Step 2: Spin up the Codespace
 
 1. Click **Code** → **Codespaces** → **Create codespace on main**.
 2. In the Codespace terminal, run: `python shop.py`
 
+To run locally instead, copy `.env.example` to `.env`, put your key in `FREEINFERENCE_API_KEY`, then run `pip install -r requirements-dev.txt` and `python shop.py`. `.env` is ignored by git.
 
-## Configure Agent Models
 
-OpenRouter routes our agents to their respective LLM backends. The shared default is:
+## Providers and models
 
-```text
-OPENROUTER_MODEL=openrouter/free
+| Setting | Default | What it does |
+|---|---|---|
+| `SHOPPER_PROVIDER` | `freeinference` | `freeinference` (main) or `zai` (backup) |
+| `FREEINFERENCE_API_KEY` | | FreeInference key, starts with `hyi-` |
+| `ZAI_API_KEY` | | Z.ai key, only needed for the backup |
+| `SHOPPER_MODEL` | `glm-5.3-flash` | Model for every agent; both providers serve it |
+| `SHOPPER_MODEL_<SLUG>` | | Per-agent override, e.g. `SHOPPER_MODEL_MOM` |
+| `SHOPPER_REASONING_EFFORT` | | Optional, e.g. `low`; GLM always reasons, this sets how much |
 
-```
+Each shopping message costs three model calls: Bestie extracts the item and replies, and Mom replies.
 
-Every agent uses this default model unless explicitly overridden with an agent-specific variable. For example, an agent might make two model calls per shopping turn (e.g., one extraction call and one conversational reply):
-
-```text
-OPENROUTER_MODEL_MOM=openrouter/free
-OPENROUTER_MODEL_BESTIE=openrouter/free
-
-```
-
-This setup makes it easy to route different personalities to different OpenRouter models later without editing their underlying Python files.
+FreeInference has a daily quota it doesn't publish. When it runs out, the chat shows a `shop> Notice:` line and stops that turn; calls work again after 00:00 UTC. The Shopper never switches providers by itself. To use the backup, set `SHOPPER_PROVIDER=zai` and `ZAI_API_KEY`, then restart.
 
 
 ## Current agents
@@ -64,7 +65,7 @@ She looks for practical reasons to skip or delay the purchase: duplication, main
 Bestie takes the opposite side. Bestie:
 
 - compliments your taste;
-- uses OpenRouter to extract/normalize the concrete shopping item from text or fetched page context;
+- uses the model to extract/normalize the concrete shopping item from text or fetched page context;
 - searches DuckDuckGo's non-JavaScript HTML results for that normalized item;
 - prints the **real search-result links immediately after the compliment**;
 - points out what is genuinely appealing about the item using the retrieved context;
@@ -142,6 +143,7 @@ mom> ...
 .
 ├── .devcontainer/devcontainer.json
 ├── .github/workflows/test.yml
+├── docs/freeinference-runbook.md
 ├── agents/
 │   ├── __init__.py
 │   ├── bestie.py
@@ -151,8 +153,8 @@ mom> ...
 │   ├── cli.py
 │   ├── group_chat.py
 │   ├── item_context.py
+│   ├── llm.py
 │   ├── marketplaces.py
-│   ├── openrouter.py
 │   ├── registry.py
 │   └── web_search.py
 ├── tests/

@@ -7,10 +7,10 @@ from collections.abc import Callable
 from dotenv import load_dotenv
 
 from shopper.agent import MarketplaceSearcher, ShopperAgent, WebSearcher
-from shopper.group_chat import GroupChat
+from shopper.group_chat import GroupChat, QuotaNotice
 from shopper.item_context import ItemContextError, build_item_context
 from shopper.marketplaces import search_ebay
-from shopper.openrouter import OpenRouterClient, OpenRouterError
+from shopper.llm import LLMClient, LLMError
 from shopper.registry import AgentRegistryError, discover_agents
 from shopper.web_search import search_public_web
 
@@ -22,7 +22,7 @@ SEPARATOR = "--------"
 
 def run_chat(
     *,
-    client: OpenRouterClient,
+    client: LLMClient,
     input_fn: InputFn = input,
     output_fn: OutputFn = print,
     rng: random.Random | None = None,
@@ -60,6 +60,10 @@ def run_chat(
         try:
             item = build_item_context(raw)
             turns = chat.respond_all(item)
+        except QuotaNotice as exc:
+            output_fn(f"\nshop> Notice: {exc}")
+            output_fn(SEPARATOR)
+            continue
         except ItemContextError as exc:
             output_fn(f"\nshop> I couldn't inspect that item: {exc}")
             output_fn(SEPARATOR)
@@ -80,8 +84,8 @@ def run_chat(
 def main() -> None:
     load_dotenv()
     try:
-        client = OpenRouterClient.from_env()
+        client = LLMClient.from_env()
+        print(f"shop> Using {client.provider.label} with {client.model}.")
         run_chat(client=client)
-    except (OpenRouterError, AgentRegistryError) as exc:
+    except (LLMError, AgentRegistryError) as exc:
         print(f"Setup error: {exc}")
-        print("Tip: export OPENROUTER_API_KEY=sk-or-v1-...")
