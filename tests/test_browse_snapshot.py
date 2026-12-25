@@ -161,26 +161,64 @@ def test_blank_pages_are_noticed():
     assert not snap(title="Kaggle", text="", links=["https://a.example/1"] * 3).is_blank
 
 
-def test_a_blank_page_is_given_time_to_fill_in(monkeypatch):
-    import asyncio
-
+def _settling_browser(monkeypatch, shots, settle=1.0):
     import shopper.browse.core as core
     from shopper.browse.core import Browser
 
     monkeypatch.setattr(core, "SETTLE_POLL_SECONDS", 0.01)
-    shots = [snap(text=""), snap(text=""), snap(text="Evaluation: accuracy")]
-    browser = Browser(settle_seconds=1.0)
+    browser = Browser(settle_seconds=settle)
+    calls = {"n": 0}
+
+    async def quiet(seconds):
+        return None
 
     async def fake_snapshot():
+        calls["n"] += 1
         return shots.pop(0) if len(shots) > 1 else shots[0]
 
+    browser._wait_network_idle = quiet
     browser._snapshot = fake_snapshot
+    return browser, calls
+
+
+def test_a_blank_page_is_given_time_to_fill_in(monkeypatch):
+    import asyncio
+
+    browser, _ = _settling_browser(monkeypatch, [snap(text=""), snap(text=""),
+                                                 snap(text="Evaluation: accuracy")])
     assert asyncio.run(browser._settled_snapshot()).text == "Evaluation: accuracy"
 
-    browser = Browser(settle_seconds=0.05)
 
-    async def always_blank():
-        return snap(text="")
+def test_a_page_that_stays_blank_is_returned_when_time_runs_out(monkeypatch):
+    import asyncio
 
-    browser._snapshot = always_blank
-    assert asyncio.run(browser._settled_snapshot()).is_blank  # gives up after settle_seconds
+    browser, _ = _settling_browser(monkeypatch, [snap(text="")], settle=0.05)
+    assert asyncio.run(browser._settled_snapshot()).is_blank
+
+
+def test_a_banner_that_grows_into_the_page_is_waited_out(monkeypatch):
+    import asyncio
+
+    banner = snap(text="Kaggle uses cookies. OK, Got it.")
+    full = snap(text="Kaggle uses cookies. Titanic overview: predict survival.")
+    browser, _ = _settling_browser(monkeypatch, [banner, full, full])
+    assert asyncio.run(browser._settled_snapshot()).text == full.text
+
+
+def test_after_a_tab_click_the_old_tabs_text_is_not_returned(monkeypatch):
+    import asyncio
+
+    before = snap(text="Overview text", url="https://site.example/c")
+    stale = snap(text="Overview text", url="https://site.example/c/data")
+    fresh = snap(text="Data text: 3 files", url="https://site.example/c/data")
+    browser, _ = _settling_browser(monkeypatch, [stale, stale, stale, fresh, fresh])
+    assert asyncio.run(browser._settled_snapshot(before)).text == "Data text: 3 files"
+
+
+def test_a_static_page_settles_after_one_matching_poll(monkeypatch):
+    import asyncio
+
+    page_ = snap(text="Plain page")
+    browser, calls = _settling_browser(monkeypatch, [page_])
+    assert asyncio.run(browser._settled_snapshot()).text == "Plain page"
+    assert calls["n"] == 2

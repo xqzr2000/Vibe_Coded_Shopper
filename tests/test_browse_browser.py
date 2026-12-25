@@ -201,3 +201,16 @@ def test_open_waits_for_a_page_that_builds_itself(site):
     snap = run(go())
     assert "Evaluation: submissions are scored on accuracy." in snap.text
     assert any(e.name == "Data" for e in snap.elements)
+
+
+def test_a_tab_click_returns_the_new_tab_not_the_old_one(site):
+    async def go():
+        async with Browser(url_guard=_local_only(site)) as b:
+            first = await b.open(f"{site}/tabs.html")
+            ref = next(e.ref for e in first.elements if e.name == "Data")
+            return await b.click(ref)
+
+    snap = run(go())
+    assert snap.url.endswith("tabs.html?tab=data")
+    assert "Data: 3 files, 93.08 kB in total." in snap.text
+    assert "Overview: predict" not in snap.text
