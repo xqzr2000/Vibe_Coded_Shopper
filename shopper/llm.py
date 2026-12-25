@@ -57,6 +57,15 @@ PROVIDERS: dict[str, Provider] = {
 
 DEFAULT_PROVIDER = "freeinference"
 
+# USD per million tokens (input, output), for run-log cost estimates.
+# Z.ai's pricing page lists glm-5.3-flash at these rates. FreeInference is free,
+# but its daily quota is metered at each model's rate, so the same numbers
+# show how much of that quota a run used.
+MODEL_PRICES: dict[str, tuple[float, float]] = {
+    "glm-5.3-flash": (0.15, 0.50),
+}
+PRICE_SOURCE = "Z.ai pricing page (docs.z.ai/guides/overview/pricing)"
+
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
@@ -113,6 +122,26 @@ class LLMClient:
             base_url=(_env("SHOPPER_BASE_URL") or provider.base_url).rstrip("/"),
             reasoning_effort=_env("SHOPPER_REASONING_EFFORT") or None,
         )
+
+    def pydantic_model(self, model: str | None = None):
+        """The same provider and model as a Pydantic AI model, for agent loops."""
+        from pydantic_ai.models.openai import OpenAIChatModel
+        from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
+
+        return OpenAIChatModel(
+            model or self.model,
+            provider=OpenAICompatibleProvider(
+                self.provider.name, base_url=self.base_url, api_key=self.api_key
+            ),
+        )
+
+    def pydantic_settings(self) -> dict[str, object] | None:
+        if self.reasoning_effort:
+            return {"openai_reasoning_effort": self.reasoning_effort}
+        return None
+
+    def prices(self, model: str | None = None) -> tuple[float, float]:
+        return MODEL_PRICES.get(model or self.model, (0.0, 0.0))
 
     @property
     def chat_url(self) -> str:

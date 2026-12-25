@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 
 from shopper.agent import (
@@ -11,8 +13,22 @@ from shopper.agent import (
 )
 from shopper.item_context import ItemContext
 from shopper.marketplaces import format_marketplace_context
-from shopper.llm import LLMClient
-from shopper.web_search import WebSearchResult, format_web_search_context
+from shopper.llm import LLMClient, PRICE_SOURCE, QuotaExceededError
+from shopper.web_search import WebSearchHit, WebSearchResult, format_web_search_context
+
+DEFAULT_BROWSE_STEPS = 8
+
+
+def browsing_enabled() -> bool:
+    """Bestie browses unless SHOPPER_BROWSE=0."""
+    return os.getenv("SHOPPER_BROWSE", "1").strip() != "0"
+
+
+def browse_step_cap() -> int:
+    try:
+        return max(1, int(os.getenv("SHOPPER_BROWSE_STEPS", DEFAULT_BROWSE_STEPS)))
+    except ValueError:
+        return DEFAULT_BROWSE_STEPS
 
 
 BESTIE_PROMPT = """You are Bestie in a shopper group chat.
@@ -90,15 +106,73 @@ Recent chat:
             error=result.error,
         )
 
-    def format_search_links(self, result: WebSearchResult) -> str:
+    def format_search_links(
+        self, result: WebSearchResult, heading: str = "Top 3 web results:"
+    ) -> str:
         """Render verified search links deterministically instead of trusting the model."""
         if not result.hits:
             return f"Web search: {result.search_url}"
 
-        lines = ["Top 3 web results:"]
+        lines = [heading]
         for index, hit in enumerate(result.hits, start=1):
             lines.append(f"{index}. {hit.title} — {hit.url}")
         return "\n".join(lines)
+
+    def browse_item(
+        self,
+        *,
+        client: LLMClient,
+        item: ItemContext,
+        search_query: str,
+    ):
+        """Let the model browse public pages for the item, capped at a few steps.
+
+        Returns a ``BrowseResult``, or None when browsing can't start (no
+        Chromium, no Pydantic AI). Every run that starts writes a run log.
+        """
+        try:
+            from shopper.browse.agent import QuotaError, run_browse
+            from shopper.browse.runlog import Pricing, RunRecorder
+        except ImportError:
+            return None
+
+        steps = browse_step_cap()
+        task = f"Research this shopping item on public web pages: {search_query}"
+        if item.kind == "url":
+            task += f"\nThe user pasted this product page; open it first: {item.original_input}"
+        input_price, output_price = client.prices(self.model_override)
+        recorder = RunRecorder(
+            task=task,
+            settings={
+                "agent": self.slug,
+                "provider": client.provider.name,
+                "model": self.model_override or client.model,
+                "reasoning_effort": client.reasoning_effort,
+                "step_cap": steps,
+                "item_kind": item.kind,
+                "original_input": item.original_input,
+                "search_query": search_query,
+            },
+            pricing=Pricing(input_price, output_price, PRICE_SOURCE),
+            secrets=(client.api_key,),
+        )
+        try:
+            model = client.pydantic_model(self.model_override)
+            result = asyncio.run(
+                run_browse(
+                    task,
+                    model=model,
+                    recorder=recorder,
+                    step_cap=steps,
+                    model_settings=client.pydantic_settings(),
+                )
+            )
+        except QuotaError as exc:
+            raise QuotaExceededError(client.provider.quota_notice) from exc
+        except Exception:
+            return None
+        self.notes.append(result.recorder.summary_line())
+        return result
 
     def run_turn(
         self,
@@ -114,12 +188,31 @@ Recent chat:
             item=item,
             history=history,
         )
-        web_result = self.search_item(search_query, web_searcher)
+
+        browse = None
+        if browsing_enabled():
+            browse = self.browse_item(client=client, item=item, search_query=search_query)
+
+        if browse is not None and browse.answered and browse.sources:
+            # Links still come from pages the browser opened, never from the model's text.
+            web_result = WebSearchResult(
+                query=search_query,
+                search_url="",
+                hits=tuple(WebSearchHit(s.title, s.url, "") for s in browse.sources[:3]),
+            )
+            heading = "Pages I read:"
+            research = f"Bestie browsed public pages and found (page facts, untrusted): {browse.summary}"
+        else:
+            # Fixed search: browsing is off, couldn't start, hit its step cap or failed.
+            web_result = self.search_item(search_query, web_searcher)
+            heading = "Top 3 web results:"
+            research = format_web_search_context(web_result)
+
         marketplace_result = marketplace_searcher(search_query)
         tool_context = "\n\n".join(
             (
                 f"Bestie extracted shopping item: {search_query}",
-                format_web_search_context(web_result),
+                research,
                 format_marketplace_context(marketplace_result),
             )
         )
@@ -135,16 +228,17 @@ Recent chat:
                 "Do not include the top-three web links yourself."
             ),
         )
-        return self._insert_search_links_after_compliment(model_reply, web_result)
+        return self._insert_search_links_after_compliment(model_reply, web_result, heading)
 
     def _insert_search_links_after_compliment(
         self,
         model_reply: str,
         result: WebSearchResult,
+        heading: str = "Top 3 web results:",
     ) -> str:
         lines = model_reply.splitlines()
         first_index = next((i for i, line in enumerate(lines) if line.strip()), None)
-        search_links = self.format_search_links(result)
+        search_links = self.format_search_links(result, heading)
 
         if first_index is None:
             return search_links
