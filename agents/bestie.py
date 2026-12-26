@@ -197,9 +197,11 @@ Recent chat:
         )
 
         browse = None
+        self.last_turn.clear()
         if browsing_enabled():
             report(self.display_name, f"browsing for {search_query}")
             browse = self.browse_item(client=client, item=item, search_query=search_query)
+            self.last_turn["browse"] = browse
             if browse is None or not (browse.answered and browse.sources):
                 report(self.display_name, "browsing didn't get there, so I'm using a quick search")
 
@@ -226,6 +228,7 @@ Recent chat:
                 format_marketplace_context(marketplace_result),
             )
         )
+        self.last_turn["research"] = tool_context  # what the reply was written from (shopper.compare)
 
         report(self.display_name, "writing my reply")
         model_reply = self.respond(

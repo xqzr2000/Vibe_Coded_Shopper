@@ -78,11 +78,19 @@ def load_run(path: Path) -> Run:
     )
 
 
+def is_run_file(path: Path) -> bool:
+    """Browsing run logs only: other JSON in the folder (like compare results) is skipped."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("format") == "baseagent-run"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def load_runs(paths: list[Path]) -> list[Run]:
     files: list[Path] = []
     for path in paths:
         files.extend([path] if path.is_file() else sorted(path.rglob("*.json")))
-    return [load_run(f) for f in files]
+    return [load_run(f) for f in files if is_run_file(f)]
 
 
 def _row(run: Run) -> str:

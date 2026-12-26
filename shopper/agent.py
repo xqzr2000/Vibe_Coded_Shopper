@@ -49,6 +49,9 @@ class ShopperAgent:
     # Lines for the chat to show after this agent's turn (e.g. a browse-run summary).
     # The group chat empties it after each turn.
     notes: list[str] = field(default_factory=list, compare=False, repr=False)
+    # What the last turn's reply was written from (research text, browse result), for
+    # ``python -m shopper.compare``. Overwritten every turn.
+    last_turn: dict = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def model_override(self) -> str | None:
