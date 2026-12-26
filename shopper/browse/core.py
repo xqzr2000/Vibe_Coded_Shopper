@@ -372,6 +372,7 @@ class Browser:
         # One search URL (tests, a fixed engine) or a list to try in order.
         self.search_urls = (search_url,) if search_url else tuple(search_urls)
         self.last_search: list[dict] = []  # which engines the last search tried, for the run log
+        self._refusing_engines: set[str] = set()  # engines that answered 401/403/429 this run
         self.executable_path = executable_path
         self._playwright: Any = None
         self._browser: Any = None
@@ -449,6 +450,9 @@ class Browser:
             for template in self.search_urls:
                 url = template.format(query=quote_plus(query))
                 engine = urlparse(url).netloc
+                if engine in self._refusing_engines:
+                    self.last_search.append({"engine": engine, "result": "skipped: refused earlier this run"})
+                    continue
                 try:
                     snap = await self._open(url)
                 except BrowserError as exc:
@@ -461,6 +465,10 @@ class Browser:
                 self.last_search.append({"engine": engine,
                                          "result": snap.blocked_reason or "no results",
                                          "title": snap.title[:80]})
+                if snap.status in (401, 403, 429):
+                    # This engine refuses this browser (DuckDuckGo answers 403 from the
+                    # Codespace): don't spend a page load on it again in this run.
+                    self._refusing_engines.add(engine)
             tried = "; ".join(f"{t['engine']}: {t['result']}" for t in self.last_search)
             raise BrowserError(
                 "No search engine returned results (" + tried + "). Searching doesn't work "

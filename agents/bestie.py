@@ -144,7 +144,9 @@ Recent chat:
             "Report specs, prices with their currency, and review points."
         )
         if item.kind == "url":
-            task += f"\nThe user pasted this product page: {item.original_input}"
+            task += (f"\nThe user pasted this product page: {item.original_input}\n"
+                     "Answer from that page first. Search for reviews or other prices only if the "
+                     "page lacks them, and answer by step 5.")
         input_price, output_price = client.prices(self.model_override)
         recorder = RunRecorder(
             task=task,
@@ -197,9 +199,11 @@ Recent chat:
         )
 
         browse = None
+        self.last_turn.clear()
         if browsing_enabled():
             report(self.display_name, f"browsing for {search_query}")
             browse = self.browse_item(client=client, item=item, search_query=search_query)
+            self.last_turn["browse"] = browse
             if browse is None or not (browse.answered and browse.sources):
                 report(self.display_name, "browsing didn't get there, so I'm using a quick search")
 
@@ -226,6 +230,7 @@ Recent chat:
                 format_marketplace_context(marketplace_result),
             )
         )
+        self.last_turn["research"] = tool_context  # what the reply was written from (shopper.compare)
 
         report(self.display_name, "writing my reply")
         model_reply = self.respond(

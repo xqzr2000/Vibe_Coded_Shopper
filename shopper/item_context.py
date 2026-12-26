@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ipaddress
+import re
+import os
 import socket
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
@@ -17,6 +19,14 @@ USER_AGENT = "ShopperAgent/0.2 (+https://github.com/)"
 
 class ItemContextError(RuntimeError):
     """Raised when an item URL cannot be safely inspected."""
+
+
+class PageFetchError(ItemContextError):
+    """The page is public and allowed, but the plain download failed (an HTTP error, a timeout).
+
+    With browsing on, the chat goes on with just the URL, since the browser may still open
+    a page that refuses plain downloads (raspberrypi.com answers them with HTTP 403).
+    """
 
 
 @dataclass(frozen=True)
@@ -41,10 +51,24 @@ def build_item_context(user_input: str) -> ItemContext:
         raise ItemContextError("Please enter an item or a public http(s) URL.")
 
     if looks_like_url(value):
-        context = fetch_public_page_context(value)
+        try:
+            context = fetch_public_page_context(value)
+        except PageFetchError as exc:
+            if os.getenv("SHOPPER_BROWSE", "1").strip() == "0":
+                raise
+            context = (f"Public page URL: {value}\n"
+                       f"The page couldn't be downloaded directly ({exc}), so only the browser can read it.")
+            return ItemContext(value, "url", context, _query_from_url(value))
         return ItemContext(value, "url", context, _search_query_from_context(context, value))
 
     return ItemContext(value, "text", f"User-described item: {value}", value)
+
+
+def _query_from_url(url: str) -> str:
+    """A rough item name from the URL's path, e.g. ".../products/raspberry-pi-5/" -> "raspberry pi 5"."""
+    parts = [p for p in urlparse(url).path.split("/") if p]
+    words = re.sub(r"[-_+]+", " ", parts[-1] if parts else urlparse(url).netloc).strip()
+    return (re.sub(r"\.(html?|php|aspx?)$", "", words) or url)[:180]
 
 
 def _search_query_from_context(context: str, fallback: str) -> str:
@@ -89,7 +113,7 @@ def _download(url: str) -> tuple[str, str]:
                 stream=True,
             )
         except requests.RequestException as exc:
-            raise ItemContextError(f"Could not fetch that page: {exc}") from exc
+            raise PageFetchError(f"Could not fetch that page: {exc}") from exc
 
         if response.is_redirect or response.is_permanent_redirect:
             location = response.headers.get("Location")
@@ -102,7 +126,7 @@ def _download(url: str) -> tuple[str, str]:
         if not response.ok:
             status = response.status_code
             response.close()
-            raise ItemContextError(f"The page returned HTTP {status}.")
+            raise PageFetchError(f"The page returned HTTP {status}.")
 
         content_type = response.headers.get("Content-Type", "").lower()
         if "text/html" not in content_type and "application/xhtml+xml" not in content_type:

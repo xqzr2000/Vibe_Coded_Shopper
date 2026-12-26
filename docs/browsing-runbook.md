@@ -74,6 +74,15 @@ To read any competition into a brief, outside the bench:
 python -m shopper.browse.kaggle https://www.kaggle.com/competitions/titanic
 ```
 
+## 3c. Does browsing help Bestie? (browsing on vs off)
+
+```bash
+python -m shopper.compare --list   # 3 products, each as its spec page and as a name
+python -m shopper.compare          # Bestie runs each item twice: browsing on, then the fixed search only
+```
+
+Each run is graded on facts from the product's own spec page (Raspberry Pi 5, Steam Deck OLED, Mac Studio): how many reached what Bestie wrote from, and how many made it into the reply. The eBay lookup is skipped in both modes. The table prints at the end, and the results are saved to `runs/<date>/compare-<time>.json` beside the browsing run logs, so the push below includes them.
+
 ## 4. Look at the report
 
 ```bash
