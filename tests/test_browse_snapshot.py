@@ -222,3 +222,25 @@ def test_a_static_page_settles_after_one_matching_poll(monkeypatch):
     browser, calls = _settling_browser(monkeypatch, [page_])
     assert asyncio.run(browser._settled_snapshot()).text == "Plain page"
     assert calls["n"] == 2
+
+
+def test_an_engine_that_refuses_is_skipped_for_the_rest_of_the_run():
+    import asyncio
+
+    from shopper.browse.core import Browser
+
+    opened = []
+    browser = Browser(search_urls=("https://refuses.example/?q={query}", "https://works.example/?q={query}"))
+    links = ["https://a.example/1", "https://b.example/2", "https://c.example/3"]
+
+    async def fake_open(url):
+        opened.append(url.split("/?")[0])
+        if "refuses" in url:
+            return snap(title="403 Forbidden", text="", status=403, url=url)
+        return snap(links=links, url=url)
+
+    browser._open = fake_open
+    asyncio.run(browser.search("acme"))
+    asyncio.run(browser.search("acme x1"))
+    assert opened == ["https://refuses.example", "https://works.example", "https://works.example"]
+    assert browser.last_search[0] == {"engine": "refuses.example", "result": "skipped: refused earlier this run"}

@@ -209,3 +209,4 @@ def test_bestie_keeps_the_shopping_wording_in_its_own_task(monkeypatch):
     assert seen["task"].startswith("Research this shopping item on public web pages: Acme X1")
     assert "prices with their currency" in seen["task"]
     assert seen["start_urls"] == ("https://shop.example/acme",)
+    assert "Answer from that page first" in seen["task"] and "answer by step 5" in seen["task"]

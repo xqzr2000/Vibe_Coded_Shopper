@@ -22,7 +22,7 @@ class Client:
 
 
 def context(user_input):
-    return ItemContext(user_input, "url", "Product page", "Raspberry Pi 5")
+    return ItemContext(user_input, "url", "Product page. RAM: 1GB to 16GB.", "Raspberry Pi 5")
 
 
 def test_found_ignores_case_and_spacing():
@@ -47,11 +47,12 @@ def test_both_modes_are_graded_on_research_and_reply(monkeypatch):
     searched = compare.run_one(ITEM, "search", **kw)
     assert browsed["research_facts"] == ["2.4ghz", "16gb"] and browsed["reply_facts"] == ["2.4ghz"]
     assert browsed["used_browsing"] and browsed["browse_stop"] == "answered"
-    assert searched["research_facts"] == [] and searched["browse_stop"] == ""
+    # The downloaded page counts as research too: it is part of what Bestie writes from.
+    assert searched["research_facts"] == ["16gb"] and searched["browse_stop"] == ""
     assert "Fixed result" in searched["reply"]
     lines = compare.summary_lines([browsed, searched])
     assert "| pi-page | browse | 2/2 | 1/2 | 1 | used |" in lines[2]
-    assert "| pi-page | search | 0/2 | 1/2 | 1 | - |" in lines[3]
+    assert "| pi-page | search | 1/2 | 1/2 | 1 | - |" in lines[3]
     assert lines[4].startswith("browse: 2/2 facts in research, 1/2 in replies")
 
 

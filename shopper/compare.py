@@ -12,7 +12,8 @@ difference is how Bestie researched the item.
 
 Each run is graded on facts with a known answer, read from the item's own spec
 page on 2026-12-25: how many of them reached what Bestie wrote its reply from
-(the research), and how many made it into the reply. The results go to
+(the page text the Shopper downloaded for a URL item, plus her research), and
+how many made it into the reply. The results go to
 ``runs/<date>/compare-<time>.json``, next to the browsing run logs, so
 ``python -m shopper.browse.push_runs`` pushes them for review.
 """
@@ -82,7 +83,8 @@ def run_one(item: CompareItem, mode: str, *, client: Any, bestie: Any,
         row.update(error=f"{type(exc).__name__}: {exc}", seconds=round(time.monotonic() - started, 1),
                    research_facts=[], reply_facts=[], links=0)
         return row
-    research = bestie.last_turn.get("research", "")
+    # Bestie writes from the page it was given (URL items) as well as from its research.
+    research = "\n\n".join(x for x in (getattr(context, "context", ""), bestie.last_turn.get("research", "")) if x)
     browse = bestie.last_turn.get("browse")
     row.update(
         seconds=round(time.monotonic() - started, 1),
